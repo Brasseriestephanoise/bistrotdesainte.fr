@@ -5,7 +5,7 @@
  * Tout texte est inséré par textContent (jamais de HTML). */
 (function () {
   'use strict';
-  var API = '', ENV = 'test';
+  var API = 'https://script.google.com/macros/s/AKfycbxA6XvZkjIAhzzRnZy_1BQKNdgM8cCl94oXxFL6Y5MKwIdLyQc9OQQSXJORJXX0A8Ml/exec', ENV = 'test';
   var hote = document.getElementById('form-contact');
   if (!hote || hote.getAttribute('data-bds') === '1') return;
   hote.setAttribute('data-bds', '1');

@@ -1,6 +1,6 @@
 /**
  * Module de réservation – Le Bistrot de Sainté · MOTEUR (API de données)
- * Version v1.2 – v1.1 (blocs 2, 3, 4) + formulaire de contact public du site (bloc 5).
+ * Version v1.3 – v1.1 (blocs 2, 3, 4) + formulaire de contact du site (bloc 5), qui ne dépend plus de l'alias d'envoi.
  * Aucune adresse e-mail du bistrot dans ce fichier public : l'adresse d'envoi est un réglage (onglet Reglages).
  *
  * Script lié à son classeur (TEST ou PROD), créé et publié par le « Déployeur Réservations Bistrot ».
@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v1.2';
+const VERSION = 'v1.3';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -59,8 +59,9 @@ const REGLAGES = {
   alias_ok: ['non', 'ouinon', 'L\'alias « réservations » du bistrot est configuré dans Gmail (« oui » obligatoire avant tout mail client)'],
   expediteur: ['', 'email', 'Adresse d\'envoi des mails : l\'alias « réservations » du bistrot configuré dans Gmail'],
   nom_expediteur: ['Le Bistrot de Sainté', 'texte', 'Nom affiché des mails'],
+  repondre_a_clients: ['', 'email', 'Adresse « répondre à » des mails envoyés aux clients (la boîte du bistrot)'],
   // Formulaire de contact du site (bloc 5). Les adresses restent ici, côté serveur, jamais dans les pages.
-  contact_ouvert: ['non', 'ouinon', 'Formulaire de contact du site actif (« oui » une fois les adresses ci-dessous remplies et l\'alias configuré)'],
+  contact_ouvert: ['non', 'ouinon', 'Formulaire de contact du site actif (« oui » une fois l\'adresse contact ci-dessous remplie)'],
   dest_autre: ['', 'email', 'Contact : adresse « contact » du bistrot (autre demande, et repli de tous les sujets)'],
   dest_groupe: ['', 'email', 'Contact : adresse pour « Réservation de groupe » (vide = adresse contact)'],
   dest_privatisation: ['', 'email', 'Contact : adresse pour « Privatisation » (vide = adresse contact)'],
@@ -249,7 +250,8 @@ function actContactEtat_() { return { ouvert: contactPret_() }; }
 
 function contactPret_() {
   const g = reglages_();
-  return g.contact_ouvert === 'oui' && !!g.dest_autre && g.alias_ok === 'oui' && !!g.expediteur;
+  // v1.3 : plus besoin de l'alias. Le message part du compte d'hébergement vers la boîte du bistrot ; le visiteur ne reçoit rien.
+  return g.contact_ouvert === 'oui' && !!g.dest_autre;
 }
 
 /** Message du formulaire public : contrôles anti-robot, envoi par mail à l'adresse du sujet, « répondre à » = le visiteur. */
@@ -286,7 +288,7 @@ function actContact_(p) {
   const corps = 'Nouveau message depuis le formulaire du site.\n\nSujet : ' + SUJETS[sujet] + '\nNom : ' + nom + '\nE-mail : ' + email +
     (tel ? '\nTéléphone : ' + tel : '') + (pj ? '\nPièce jointe : ' + pj.nom : '') + '\n\n' + message +
     '\n\n—\nRépondez directement à ce mail : la réponse part au visiteur.';
-  envoyerMail_(dest, '[Site] ' + SUJETS[sujet] + ' – ' + nom, corps, false, { replyTo: email, pj: pj });
+  envoyerMail_(dest, SUJETS[sujet] + ' – ' + nom + ' (formulaire du site)', corps, false, { replyTo: email, pj: pj });
   cache.put('ctd:' + empreinte, '1', 600);
   verrou_(function () {
     ajouterLigne_(T.MESSAGES, { recu_le: maintenant_(), sujet: sujet, nom: nom, email: email, telephone: tel, longueur: String(message.length),
@@ -914,7 +916,8 @@ function envoyerMail_(a, sujet, corps, pourClient, opt) {
   const from = alias ? '=?UTF-8?B?' + Utilities.base64Encode(g.nom_expediteur, Utilities.Charset.UTF_8) + '?= <' + g.expediteur + '>' : '';
   const lignes = [];
   if (from) lignes.push('From: ' + from);
-  const repondre = opt.replyTo || (alias ? g.expediteur : '');
+  // « Répondre à » : le visiteur (formulaire), sinon pour un client la boîte du bistrot (réglage repondre_a_clients).
+  const repondre = opt.replyTo || (pourClient ? (g.repondre_a_clients || g.expediteur) : '');
   if (repondre) lignes.push('Reply-To: ' + repondre);
   lignes.push('To: ' + a, 'Subject: =?UTF-8?B?' + Utilities.base64Encode(sujet, Utilities.Charset.UTF_8) + '?=', 'MIME-Version: 1.0');
   const texte = ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', Utilities.base64Encode(corps, Utilities.Charset.UTF_8)];
