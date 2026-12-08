@@ -325,3 +325,8 @@ h1{letter-spacing:-.03em;line-height:1}
 .diapo .d-points button:focus-visible{outline:2px solid var(--or-clair);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.diapo .d-slide{transition:none}}
 @media (max-width:480px){.blocs{grid-template-columns:1fr}.neo h1{font-size:2.6rem}.nav{gap:10px}.logo{width:150px}}
+
+/* Bouton navigation mobile : 3 barres au lieu de « Menu » (08/12/2026) */
+.burger{padding:.5em .7em;line-height:0}
+.burger svg{display:block}
+.burger[aria-expanded="true"]{background:var(--vert);color:var(--creme,#FCF8E4)}
