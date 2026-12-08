@@ -1,0 +1,37 @@
+// Serveur local : pages (port 8090) + moteur simulé avec latence Apps Script (port 8091, autre origine comme en vrai).
+const http = require('http'), fs = require('fs'), path = require('path');
+const { creer } = require('./gas');
+const G = creer(); G.ctx.autoriser();
+const LAT = Number(process.env.LAT || 2500), FROID = Number(process.env.FROID || 6000);
+let premier = true;
+// Données de départ : 1 patron connecté, 1 appareil, une journée chargée.
+const call = (a, p, j, s) => G.ctx.api_({ a, p, j, s, e: 'test' });
+call('demanderCode', { email: 'proprietaire@exemple.fr' });
+const code = Buffer.from(G.stats.mails[0].split('\r\n\r\n')[1], 'base64').toString().match(/(\d{6})/)[1];
+const S = call('connexion', { email: 'proprietaire@exemple.fr', code }).r.s;
+const J = call('autoriserAppareil', { nom: 'Tablette bar' }, null, S).r.j;
+const auj = G.ctx.aujourdhui_();
+const noms = ['Dupont','Martin','Bernard','Thomas','Petit','Robert','Richard','Durand','Dubois','Moreau','Laurent','Simon','Michel','Lefebvre','Leroy','Roux','David','Bertrand','Morel','Fournier','Girard','Bonnet','Dupuis','Lambert','Fontaine','Rousseau','Vincent','Muller','Lefevre','Faure'];
+noms.forEach((n, k) => {
+  const midi = k < 14;
+  call('enregistrer', { i: 'RX' + String(k).padStart(10, '0'), nouveau: true, d: auj, h: midi ? ['12:00','12:15','12:30','12:45','13:00','13:15'][k % 6] : ['18:00','19:00','19:30','20:00','20:30','21:00'][k % 6],
+    n: n, t: '06 ' + String(10 + k) + ' 22 33 44', c: 2 + (k % 5), z: k % 7 === 0 ? 'x' : 'i', v: midi ? 'r' : ['b','m','d'][k % 3], o: k % 3 ? 't' : 'c', no: k % 4 === 0 ? 'Anniversaire' : '' }, J);
+});
+fs.writeFileSync(__dirname + '/jetons.json', JSON.stringify({ J, S }));
+const typ = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+http.createServer((q, r) => {
+  const u = decodeURIComponent(q.url.split('?')[0]);
+  let f = path.join(__dirname, '..', 'test', u);
+  if (u.endsWith('/')) f = path.join(f, 'index.html');
+  fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': typ[path.extname(f)] || 'text/plain' }); r.end(d); });
+}).listen(8090);
+http.createServer((q, r) => {
+  if (q.method === 'OPTIONS') { r.writeHead(405); return r.end(); } // Apps Script ne répond pas aux pré-vérifications CORS
+  let b = ''; q.on('data', c => b += c); q.on('end', () => {
+    const attente = premier ? FROID : LAT; premier = false;
+    setTimeout(() => {
+      let res; try { res = G.ctx.api_(JSON.parse(b)); } catch (e) { res = { ok: false, m: String(e) }; }
+      r.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); r.end(JSON.stringify(res));
+    }, attente);
+  });
+}).listen(8091, () => console.log('prêt'));

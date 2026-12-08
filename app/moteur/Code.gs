@@ -1,0 +1,1051 @@
+/**
+ * Module de réservation – Le Bistrot de Sainté · MOTEUR (API de données)
+ * Version v1.1 – migration BBV (bloc 2), socle de garde-fous (bloc 3), architecture rapide (bloc 4).
+ * Aucune adresse e-mail du bistrot dans ce fichier public : l'adresse d'envoi est un réglage (onglet Reglages).
+ *
+ * Script lié à son classeur (TEST ou PROD), créé et publié par le « Déployeur Réservations Bistrot ».
+ * Les pages sont servies par GitHub Pages ; ce script ne fait que lire et écrire les données (doPost JSON).
+ *
+ * Règles de construction (voir fiche technique) :
+ * - Fonctions publiques : doGet, doPost, autoriser, nuit. Tout le reste finit par « _ ».
+ * - Propriétés du script écrites une par une (propSet_), jamais toutes d'un coup, jamais effacées en bloc.
+ * - Aucun secret ni donnée client dans le code. Réglages modifiables dans l'onglet Reglages / l'écran Réglages.
+ * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
+ */
+
+const VERSION = 'v1.1';
+const TZ = 'Europe/Paris';
+
+const T = {
+  RESA: 'Reservations', JOURS: 'Jours', APPAREILS: 'Appareils', ADMINS: 'Patrons', SESSIONS: 'Sessions',
+  REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements'
+};
+const COLS = {
+  Reservations: ['id', 'date', 'service', 'heure', 'nom', 'telephone', 'tel_chiffres', 'email', 'couverts', 'zone', 'venue',
+    'allergie', 'note', 'statut', 'source', 'tables', 'cree_le', 'cree_par', 'maj_le', 'maj_par', 'arrive_le', 'parti_le',
+    'jeton_annulation', 'refus_actus', 'effacement_prevu', 'anonymise_le'],
+  Jours: ['date', 'version', 'donnees'],
+  Appareils: ['jeton_hash', 'nom', 'cree_le', 'cree_par', 'actif', 'retire_le'],
+  Patrons: ['email', 'nom', 'actif', 'ajoute_le', 'ajoute_par'],
+  Sessions: ['jeton_hash', 'email', 'expire', 'cree_le'],
+  Reglages: ['cle', 'valeur', 'description'],
+  Journal: ['horodatage', 'qui', 'action', 'id', 'detail'],
+  Effacements: ['id', 'cible', 'ids_resa', 'demande_le', 'execution_prevue', 'demande_par', 'statut', 'fait_le']
+};
+
+/** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
+const REGLAGES = {
+  capacite_interieur: ['80', 'entier', 'Couverts salle + étage'],
+  capacite_terrasse: ['80', 'entier', 'Couverts terrasse en saison'],
+  terrasse_ouverte: ['non', 'ouinon', 'Terrasse ouverte à la réservation'],
+  jours_ouverts: ['1,2,3,4,5,6', 'jours', 'Jours ouverts (1 = lundi … 7 = dimanche)'],
+  fermetures: ['', 'dates', 'Jours fermés exceptionnels et fériés (AAAA-MM-JJ, séparés par des virgules)'],
+  midi_debut: ['12:00', 'heure', 'Première arrivée du midi'],
+  midi_fin: ['13:45', 'heure', 'Dernière arrivée du midi'],
+  soir_debut: ['17:00', 'heure', 'Première arrivée du soir'],
+  soir_fin_manger: ['21:30', 'heure', 'Dernière arrivée du soir pour manger / les deux'],
+  soir_fin_boire: ['23:00', 'heure', 'Dernière arrivée du soir pour boire un verre'],
+  groupe_max_en_ligne: ['10', 'entier', 'Taille max d\'un groupe en ligne (lot 2)'],
+  duree_midi_min: ['75', 'entier', 'Durée estimée d\'une réservation le midi (minutes)'],
+  duree_soir_min: ['120', 'entier', 'Durée estimée d\'une réservation le soir (minutes)'],
+  delai_absent_min: ['20', 'entier', 'Minutes de retard avant de signaler une réservation « en retard »'],
+  conservation_resa_ans: ['3', 'entier', 'Anonymisation des réservations après N ans'],
+  conservation_journal_mois: ['12', 'entier', 'Durée de conservation du journal des actions (mois) – à confirmer'],
+  conservation_sauvegardes_jours: ['30', 'entier', 'Nombre de jours de sauvegardes gardées'],
+  session_patron_heures: ['12', 'entier', 'Durée d\'une connexion patron (heures)'],
+  limite_publique_heure: ['60', 'entier', 'Demandes publiques max par heure (au-delà : refus + alerte)'],
+  alerte_mail: ['', 'email', 'Adresse qui reçoit les alertes de panne (vide = propriétaire du compte)'],
+  alias_ok: ['non', 'ouinon', 'L\'alias « réservations » du bistrot est configuré dans Gmail (« oui » obligatoire avant tout mail client)'],
+  expediteur: ['', 'email', 'Adresse d\'envoi des mails : l\'alias « réservations » du bistrot configuré dans Gmail'],
+  nom_expediteur: ['Le Bistrot de Sainté', 'texte', 'Nom affiché des mails']
+};
+
+const STATUTS = { c: 'confirmee', a: 'arrivee', p: 'partie', x: 'absent', n: 'annulee' };
+const CODE_STATUT = { confirmee: 'c', arrivee: 'a', partie: 'p', absent: 'x', annulee: 'n' };
+const ZONES = { i: 'interieur', t: 'terrasse', x: 'indifferent' };
+const CODE_ZONE = { interieur: 'i', terrasse: 't', indifferent: 'x' };
+const VENUES = { r: 'repas', b: 'boire', m: 'manger', d: 'les_deux' };
+const CODE_VENUE = { repas: 'r', boire: 'b', manger: 'm', les_deux: 'd' };
+const SOURCES = { t: 'telephone', c: 'comptoir', s: 'site', g: 'google' };
+const CODE_SOURCE = { telephone: 't', comptoir: 'c', site: 's', google: 'g' };
+
+/* =============================== Entrées publiques =============================== */
+
+function doGet() {
+  return json_({ ok: true, r: { service: 'Réservations Bistrot de Sainté', version: VERSION, env: prop_('ENV') || '?' } });
+}
+
+function doPost(e) {
+  const t0 = Date.now();
+  let req;
+  try { req = JSON.parse(e && e.postData ? e.postData.contents : '{}'); } catch (err) { return json_({ ok: false, m: 'Requête illisible.' }); }
+  const res = api_(req || {});
+  res.ms = Date.now() - t0;
+  return json_(res);
+}
+
+/** À lancer une fois dans l'éditeur (bouton Exécuter) : accorde les autorisations, crée les onglets et le déclencheur de nuit. */
+function autoriser() {
+  installer_();
+  console.log('OK : onglets, réglages et tâche de nuit en place (' + VERSION + ', ' + (prop_('ENV') || 'env ?') + ').');
+}
+
+/** Tâche de nuit (déclencheur 3h) : sauvegarde, purge RGPD, effacements dus, recalcul des jours, nettoyage. */
+function nuit() {
+  const etapes = [
+    ['sauvegarde', function () { sauvegarder_('nuit'); }],
+    ['effacements', executerEffacements_],
+    ['purge RGPD', purgeRgpd_],
+    ['recalcul des jours', recalculerTousLesJours_],
+    ['nettoyage', nettoyer_]
+  ];
+  const echecs = [];
+  etapes.forEach(function (et) {
+    try { et[1](); } catch (err) { echecs.push(et[0] + ' : ' + (err && err.message ? err.message : err)); console.error(err); }
+  });
+  journal_('nuit', 'tache_nuit', '', echecs.length ? 'ÉCHEC ' + echecs.join(' | ') : 'ok');
+  if (echecs.length) {
+    alerte_('panne_nuit', 'Réservations du bistrot : la tâche de nuit a rencontré un problème',
+      'Bonjour,\n\nLa tâche automatique de cette nuit (sauvegarde, protection des données) ne s\'est pas terminée correctement :\n\n- ' +
+      echecs.join('\n- ') + '\n\nLes réservations continuent de fonctionner. Demandez à Claude (conversation Moteur) de regarder.\n\nLe module de réservation (' + (prop_('ENV') || '') + ')');
+  }
+}
+
+/* =============================== Routeur =============================== */
+
+function ACTIONS_() {
+  return {
+    ping: ['public', actPing_],
+    demanderCode: ['public', actDemanderCode_],
+    connexion: ['public', actConnexion_],
+    jour: ['equipe', actJour_],
+    fiche: ['equipe', actFiche_],
+    enregistrer: ['equipe', actEnregistrer_],
+    statut: ['equipe', actStatut_],
+    rechercher: ['equipe', actRechercher_],
+    deconnexion: ['patron', actDeconnexion_],
+    autoriserAppareil: ['patron', actAutoriserAppareil_],
+    appareils: ['patron', actAppareils_],
+    retirerAppareil: ['patron', actRetirerAppareil_],
+    patrons: ['patron', actPatrons_],
+    ajouterPatron: ['patron', actAjouterPatron_],
+    retirerPatron: ['patron', actRetirerPatron_],
+    reglages: ['patron', actReglages_],
+    reglage: ['patron', actReglage_],
+    sauvegardes: ['patron', actSauvegardes_],
+    sauvegarderMaintenant: ['patron', actSauvegarderMaintenant_],
+    restaurer: ['patron', actRestaurer_],
+    personne: ['patron', actPersonne_],
+    effacer: ['patron', actEffacer_],
+    annulerEffacement: ['patron', actAnnulerEffacement_],
+    effacements: ['patron', actEffacements_]
+  };
+}
+
+/**
+ * req = { a: action, p: paramètres, j: jeton appareil, s: jeton session patron, e: environnement attendu ('test'|'prod') }
+ * Réponse : { ok, r } ou { ok:false, m: message, c: code }.
+ */
+function api_(req) {
+  try {
+    const A = ACTIONS_();
+    if (typeof req.a !== 'string' || !Object.prototype.hasOwnProperty.call(A, req.a)) throw err_('Action inconnue.');
+    const env = prop_('ENV') || '';
+    if (req.e !== env) return { ok: false, c: 'ENV', m: 'Cette page ne correspond pas à ce moteur (' + env + ').' };
+    const role = A[req.a][0];
+    const ctx = { appareil: verifierAppareil_(req.j), patron: verifierSession_(req.s) };
+    ctx.qui = ctx.patron ? ctx.patron.email : (ctx.appareil ? ctx.appareil.nom : 'public');
+    if (role === 'equipe' && !ctx.appareil && !ctx.patron) {
+      return { ok: false, c: req.s ? 'SESSION' : 'APPAREIL', m: 'Cet appareil n\'est pas (ou plus) autorisé.' };
+    }
+    if (role === 'patron' && !ctx.patron) return { ok: false, c: 'SESSION', m: 'Connexion patron nécessaire.' };
+    const p = (req.p && typeof req.p === 'object') ? req.p : {};
+    return { ok: true, r: A[req.a][1](p, ctx) };
+  } catch (e) {
+    if (e && e.utilisateur) return { ok: false, m: e.message, c: e.code || '' };
+    console.error(e && e.stack ? e.stack : e);
+    alerte_('erreur_technique', 'Réservations du bistrot : erreur technique',
+      'Bonjour,\n\nUne erreur technique est survenue sur le module de réservation (' + (prop_('ENV') || '') + ') pendant l\'action « ' +
+      String(req && req.a) + ' » :\n\n' + String(e && e.message ? e.message : e) +
+      '\n\nSi l\'équipe signale un souci, demandez à Claude (conversation Moteur) de regarder.\n\nLe module de réservation');
+    return { ok: false, m: 'Erreur technique. Réessayez ; si ça continue, prévenez un patron.' };
+  }
+}
+
+/* =============================== Actions : public =============================== */
+
+function actPing_() { return { t: Utilities.formatDate(new Date(), TZ, 'HH:mm'), v: VERSION }; }
+
+/** Connexion patron, étape 1 : un code à 6 chiffres est envoyé par mail si l'adresse est un patron actif. */
+function actDemanderCode_(p) {
+  limitePublique_('code', p);
+  const email = String(p.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw err_('Adresse e-mail invalide.');
+  limiteCle_('code:' + email, 3, 900, 'Trop de demandes pour cette adresse. Réessayez dans 15 minutes.');
+  const patron = patronActif_(email);
+  if (patron) {
+    const code = ('00000' + Math.floor(Math.random() * 1e6)).slice(-6);
+    const sel = Utilities.getUuid();
+    CacheService.getScriptCache().put('otp:' + email, JSON.stringify({ h: hash_(sel + code), s: sel, n: 0 }), 600);
+    envoyerMail_(email, 'Votre code de connexion : ' + code,
+      'Bonjour ' + (patron.nom || '') + ',\n\nVoici votre code pour ouvrir l\'espace patron du module de réservation : ' + code +
+      '\n\nIl est valable 10 minutes. Si vous n\'avez rien demandé, ignorez ce mail.\n\nLe Bistrot de Sainté', false);
+    journal_(email, 'code_demande', '', '');
+  } else {
+    journal_('public', 'code_refuse', '', email);
+  }
+  // Même réponse dans les deux cas : on ne révèle pas qui est patron.
+  return { envoye: true };
+}
+
+/** Connexion patron, étape 2 : vérifie le code, ouvre une session (durée réglable). */
+function actConnexion_(p) {
+  limitePublique_('connexion', p);
+  const email = String(p.email || '').trim().toLowerCase();
+  const cache = CacheService.getScriptCache();
+  const brut = cache.get('otp:' + email);
+  if (!brut) throw err_('Code expiré ou inconnu. Redemandez un code.');
+  const o = JSON.parse(brut);
+  if (o.n >= 5) { cache.remove('otp:' + email); throw err_('Trop d\'essais. Redemandez un code.'); }
+  if (hash_(o.s + String(p.code || '').trim()) !== o.h) {
+    o.n++; cache.put('otp:' + email, JSON.stringify(o), 600);
+    throw err_('Code incorrect.');
+  }
+  cache.remove('otp:' + email);
+  const patron = patronActif_(email);
+  if (!patron) throw err_('Cette adresse n\'est plus autorisée.');
+  const jeton = jetonAleatoire_();
+  const heures = Math.max(1, Math.min(720, entierReglage_('session_patron_heures')));
+  const expire = Date.now() + heures * 3600 * 1000;
+  ajouterLigne_(T.SESSIONS, { jeton_hash: hash_(jeton), email: email, expire: String(expire), cree_le: maintenant_() });
+  cache.put('ses:' + hash_(jeton), JSON.stringify({ email: email, nom: patron.nom, expire: expire }), 21600);
+  journal_(email, 'connexion', '', '');
+  return { s: jeton, email: email, nom: patron.nom, expire: expire };
+}
+
+/* =============================== Actions : équipe =============================== */
+
+/** Écran du jour : renvoie le jour précalculé. Si la version n'a pas changé, ne renvoie rien (réponse minuscule). */
+function actJour_(p) {
+  const date = p.d ? dateValide_(p.d) : aujourdhui_();
+  const ver = versionJour_(date);
+  const base = { d: date, v: ver, auj: aujourdhui_(), h: Utilities.formatDate(new Date(), TZ, 'HH:mm') };
+  if (p.v && Number(p.v) === ver && p.rv === versionReglages_()) { base.m = 0; return base; }
+  base.j = lireJour_(date);
+  base.g = reglagesEcran_();
+  base.rv = versionReglages_();
+  return base;
+}
+
+function actFiche_(p) {
+  const r = lireResa_(String(p.id || ''));
+  if (!r) throw err_('Réservation introuvable.');
+  return { i: r.id, e: r.email, cl: r.cree_le, cp: r.cree_par, ml: r.maj_le, mp: r.maj_par, al: r.arrive_le, pl: r.parti_le, ef: r.effacement_prevu };
+}
+
+function actEnregistrer_(p, ctx) {
+  const d = {
+    date: dateValide_(p.d),
+    heure: heureValide_(p.h),
+    nom: texte_(p.n, 60),
+    telephone: texte_(p.t, 25),
+    email: texte_(p.e, 100).toLowerCase(),
+    couverts: entier_(p.c, 1, 200, 'Nombre de personnes'),
+    zone: choix_(ZONES[p.z], 'Zone'),
+    allergie: texte_(p.al, 80),
+    note: texte_(p.no, 200),
+    source: choix_(SOURCES[p.o], 'Canal')
+  };
+  if (d.source !== 'telephone' && d.source !== 'comptoir') throw err_('Canal invalide pour une saisie de l\'équipe.');
+  if (!d.nom) throw err_('Le nom est obligatoire.');
+  if (d.telephone && !/^[0-9+().\s-]{6,25}$/.test(d.telephone)) throw err_('Téléphone invalide.');
+  if (d.source === 'telephone' && !d.telephone) throw err_('Le téléphone est obligatoire pour une réservation par téléphone.');
+  if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email)) throw err_('E-mail invalide.');
+  d.tel_chiffres = d.telephone.replace(/\D/g, '');
+  d.service = serviceDeHeure_(d.heure);
+  d.venue = d.service === 'midi' ? 'repas' : choix_(VENUES[p.v] === 'repas' ? '' : VENUES[p.v], 'Boire / manger / les deux');
+  const auj = aujourdhui_();
+  if (d.date < ajouterJours_(auj, -7) || d.date > ajouterJours_(auj, 365)) throw err_('Date hors limites (7 jours en arrière à 1 an).');
+  const id = String(p.i || '');
+  if (!/^R[0-9A-Z]{10,24}$/.test(id)) throw err_('Identifiant de réservation invalide.');
+
+  return verrou_(function () {
+    const existante = lireResa_(id);
+    const now = maintenant_();
+    let r;
+    if (existante && p.nouveau) {
+      // Renvoi automatique d'une création déjà reçue : on ne crée pas de doublon.
+      return { i: id, dejaRecu: true, jours: joursPour_([existante.date]) };
+    }
+    if (existante) {
+      if (existante.anonymise_le) throw err_('Cette réservation a été anonymisée.');
+      r = Object.assign({}, existante, d, { maj_le: now, maj_par: ctx.qui });
+      ecrireResa_(r);
+      journal_(ctx.qui, 'modifier', id, resume_(r) + (p.avert ? ' | confirmé malgré : ' + texte_(p.avert, 300) : ''));
+      const dates = existante.date === r.date ? [r.date] : [existante.date, r.date];
+      dates.forEach(function (dt) { majJour_(dt); });
+      return { i: id, jours: joursPour_(dates) };
+    }
+    r = Object.assign({
+      id: id, statut: 'confirmee', tables: '', cree_le: now, cree_par: ctx.qui, maj_le: '', maj_par: '', arrive_le: '', parti_le: '',
+      jeton_annulation: jetonAleatoire_(), refus_actus: '', effacement_prevu: '', anonymise_le: ''
+    }, d);
+    ajouterLigne_(T.RESA, r);
+    journal_(ctx.qui, 'creer', id, resume_(r) + (p.avert ? ' | confirmé malgré : ' + texte_(p.avert, 300) : ''));
+    majJour_(r.date);
+    return { i: id, jours: joursPour_([r.date]) };
+  });
+}
+
+function actStatut_(p, ctx) {
+  const statut = choix_(STATUTS[p.s], 'Statut');
+  return verrou_(function () {
+    const r = lireResa_(String(p.i || ''));
+    if (!r) throw err_('Réservation introuvable.');
+    if (r.anonymise_le) throw err_('Cette réservation a été anonymisée.');
+    const avant = r.statut;
+    const now = maintenant_();
+    r.statut = statut; r.maj_le = now; r.maj_par = ctx.qui;
+    if (statut === 'confirmee') { r.arrive_le = ''; r.parti_le = ''; }
+    if (statut === 'arrivee') { if (!r.arrive_le) r.arrive_le = now; r.parti_le = ''; }
+    if (statut === 'partie') { if (!r.arrive_le) r.arrive_le = now; r.parti_le = now; }
+    ecrireResa_(r);
+    journal_(ctx.qui, 'statut', r.id, avant + ' -> ' + statut);
+    majJour_(r.date);
+    return { i: r.id, jours: joursPour_([r.date]) };
+  });
+}
+
+/** Recherche par nom ou téléphone sur les 60 jours à venir (lecture ciblée par TextFinder, pas de relecture de l'onglet). */
+function actRechercher_(p) {
+  const q = texte_(p.q, 40);
+  if (q.length < 2) throw err_('Tapez au moins 2 caractères.');
+  const sh = onglet_(T.RESA);
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const debut = aujourdhui_(), fin = ajouterJours_(debut, 60);
+  const lignes = {};
+  const iNom = COLS.Reservations.indexOf('nom') + 1, iTel = COLS.Reservations.indexOf('tel_chiffres') + 1;
+  sh.getRange(2, iNom, n - 1, 1).createTextFinder(q).matchCase(false).findAll().forEach(function (c) { lignes[c.getRow()] = 1; });
+  const chiffres = q.replace(/\D/g, '');
+  if (chiffres.length >= 4) sh.getRange(2, iTel, n - 1, 1).createTextFinder(chiffres).findAll().forEach(function (c) { lignes[c.getRow()] = 1; });
+  return Object.keys(lignes).slice(0, 300).map(function (l) { return lireLigne_(sh, Number(l)); })
+    .filter(function (r) { return r.id && r.date >= debut && r.date <= fin && !r.anonymise_le; })
+    .sort(function (a, b) { return (a.date + a.heure).localeCompare(b.date + b.heure); })
+    .slice(0, 50).map(compact_);
+}
+
+/* =============================== Actions : patron =============================== */
+
+function actDeconnexion_(p, ctx) {
+  supprimerSession_(ctx.patron.hash);
+  journal_(ctx.qui, 'deconnexion', '', '');
+  return { ok: true };
+}
+
+/** Autorise l'appareil sur lequel le patron est connecté : renvoie le jeton d'appareil (gardé dans le navigateur). */
+function actAutoriserAppareil_(p, ctx) {
+  const nom = texte_(p.nom, 40) || 'Appareil';
+  const jeton = jetonAleatoire_();
+  ajouterLigne_(T.APPAREILS, { jeton_hash: hash_(jeton), nom: nom, cree_le: maintenant_(), cree_par: ctx.qui, actif: 'oui', retire_le: '' });
+  journal_(ctx.qui, 'autoriser_appareil', '', nom);
+  return { j: jeton, nom: nom };
+}
+
+function actAppareils_(p, ctx) {
+  return lireTout_(T.APPAREILS).filter(function (a) { return a.actif === 'oui'; }).map(function (a) {
+    return { id: a.jeton_hash.slice(0, 12), nom: a.nom, le: a.cree_le, par: a.cree_par, moi: ctx.appareil && ctx.appareil.hash === a.jeton_hash };
+  });
+}
+
+function actRetirerAppareil_(p, ctx) {
+  const id = String(p.id || '');
+  if (!/^[a-f0-9]{12}$/.test(id)) throw err_('Appareil invalide.');
+  return verrou_(function () {
+    const sh = onglet_(T.APPAREILS);
+    const liste = lireTout_(T.APPAREILS);
+    for (let k = 0; k < liste.length; k++) {
+      if (liste[k].jeton_hash.slice(0, 12) === id && liste[k].actif === 'oui') {
+        ecrireCellules_(sh, liste[k]._ligne, COLS.Appareils, { actif: 'non', retire_le: maintenant_() });
+        CacheService.getScriptCache().remove('app:' + liste[k].jeton_hash);
+        journal_(ctx.qui, 'retirer_appareil', '', liste[k].nom);
+        return { id: id };
+      }
+    }
+    throw err_('Appareil introuvable.');
+  });
+}
+
+function actPatrons_() {
+  return lireTout_(T.ADMINS).filter(function (a) { return a.actif === 'oui'; })
+    .map(function (a) { return { email: a.email, nom: a.nom, le: a.ajoute_le }; });
+}
+
+function actAjouterPatron_(p, ctx) {
+  const email = String(p.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw err_('Adresse e-mail invalide.');
+  const nom = texte_(p.nom, 40);
+  return verrou_(function () {
+    if (patronActif_(email)) throw err_('Cette adresse est déjà patron.');
+    ajouterLigne_(T.ADMINS, { email: email, nom: nom, actif: 'oui', ajoute_le: maintenant_(), ajoute_par: ctx.qui });
+    CacheService.getScriptCache().remove('patrons');
+    journal_(ctx.qui, 'ajouter_patron', '', email);
+    return { email: email };
+  });
+}
+
+function actRetirerPatron_(p, ctx) {
+  const email = String(p.email || '').trim().toLowerCase();
+  if (email === ctx.patron.email) throw err_('Vous ne pouvez pas vous retirer vous-même : demandez à un autre patron.');
+  return verrou_(function () {
+    const actifs = lireTout_(T.ADMINS).filter(function (a) { return a.actif === 'oui'; });
+    const cible = actifs.filter(function (a) { return a.email === email; })[0];
+    if (!cible) throw err_('Patron introuvable.');
+    if (actifs.length <= 1) throw err_('Il faut garder au moins un patron.');
+    ecrireCellules_(onglet_(T.ADMINS), cible._ligne, COLS.Patrons, { actif: 'non' });
+    CacheService.getScriptCache().remove('patrons');
+    // Ses sessions ouvertes sont fermées.
+    lireTout_(T.SESSIONS).filter(function (s) { return s.email === email; }).forEach(function (s) { supprimerSession_(s.jeton_hash); });
+    journal_(ctx.qui, 'retirer_patron', '', email);
+    return { email: email };
+  });
+}
+
+function actReglages_() {
+  const v = reglages_();
+  return Object.keys(REGLAGES).map(function (k) { return { k: k, v: v[k], t: REGLAGES[k][1], d: REGLAGES[k][2] }; });
+}
+
+/** Modifie UN réglage (jamais tous d'un coup), après contrôle de son format. */
+function actReglage_(p, ctx) {
+  const k = String(p.k || '');
+  if (!Object.prototype.hasOwnProperty.call(REGLAGES, k)) throw err_('Réglage inconnu.');
+  const v = valeurReglage_(REGLAGES[k][1], p.v);
+  return verrou_(function () {
+    const sh = onglet_(T.REGLAGES);
+    const f = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).createTextFinder(k).matchEntireCell(true).findNext();
+    const avant = f ? lireCellule_(sh.getRange(f.getRow(), 2).getDisplayValue()) : '';
+    if (f) sh.getRange(f.getRow(), 2).setValue(cellule_(v));
+    else ajouterLigne_(T.REGLAGES, { cle: k, valeur: v, description: REGLAGES[k][2] });
+    CacheService.getScriptCache().remove('reglages');
+    propSet_('REGLAGES_V', String(Date.now()));
+    journal_(ctx.qui, 'reglage', '', k + ' : « ' + avant + ' » -> « ' + v + ' »');
+    return { k: k, v: v };
+  });
+}
+
+function actSauvegardes_() {
+  return listerSauvegardes_().map(function (f) {
+    return { id: f.id, nom: f.name, le: Utilities.formatDate(new Date(f.createdTime), TZ, 'dd/MM/yyyy HH:mm'), ko: Math.round(Number(f.size || 0) / 1024) };
+  }).sort(function (a, b) { return b.nom.localeCompare(a.nom); });
+}
+
+function actSauvegarderMaintenant_(p, ctx) {
+  const f = sauvegarder_('manuelle');
+  journal_(ctx.qui, 'sauvegarde_manuelle', '', f.name);
+  return { nom: f.name };
+}
+
+/** Restaure une sauvegarde. Une sauvegarde « avant restauration » est faite d'abord, pour pouvoir revenir en arrière. */
+function actRestaurer_(p, ctx) {
+  if (p.confirme !== 'RESTAURER') throw err_('Confirmation manquante.');
+  const id = String(p.id || '');
+  return verrou_(function () {
+    const f = listerSauvegardes_().filter(function (x) { return x.id === id; })[0];
+    if (!f) throw err_('Ce fichier n\'est pas une sauvegarde du module.');
+    const s = JSON.parse(lireFichier_(id));
+    if (!s || s.module !== 'reservations-bistrot' || s.env !== prop_('ENV') || !s.onglets) throw err_('Sauvegarde invalide ou d\'un autre environnement.');
+    const filet = sauvegarder_('avant-restauration');
+    const ss = classeur_();
+    Object.keys(s.onglets).forEach(function (nom) {
+      if (!COLS[nom] || nom === T.SESSIONS) return;
+      const sh = ss.getSheetByName(nom);
+      const lignes = s.onglets[nom];
+      const nb = sh.getLastRow();
+      if (nb > 1) sh.getRange(2, 1, nb - 1, sh.getLastColumn()).clearContent();
+      if (lignes.length) {
+        const largeur = COLS[nom].length;
+        sh.getRange(2, 1, lignes.length, largeur).setValues(lignes.map(function (l) {
+          const out = []; for (let k = 0; k < largeur; k++) out.push(cellule_(l[k] === undefined ? '' : l[k])); return out;
+        }));
+      }
+    });
+    CacheService.getScriptCache().removeAll(['reglages', 'patrons']);
+    propSet_('REGLAGES_V', String(Date.now()));
+    recalculerTousLesJours_();
+    journal_(ctx.qui, 'restaurer', '', f.name + ' (filet : ' + filet.name + ')');
+    return { restaure: f.name, filet: filet.name };
+  });
+}
+
+/** Données d'une personne (par téléphone ou e-mail), avant effacement. */
+function actPersonne_(p) {
+  const cible = cibleEffacement_(p.q);
+  const ids = resasDe_(cible).map(function (r) { return { i: r.id, d: r.date, h: r.heure, n: r.nom, c: Number(r.couverts), s: CODE_STATUT[r.statut] }; });
+  return { cible: cible.valeur, resas: ids };
+}
+
+/** Demande d'effacement : exécutée par la tâche de nuit 7 jours plus tard, annulable d'ici là. */
+function actEffacer_(p, ctx) {
+  const cible = cibleEffacement_(p.q);
+  return verrou_(function () {
+    const resas = resasDe_(cible);
+    if (!resas.length) throw err_('Aucune donnée trouvée pour ' + cible.valeur + '.');
+    const prevue = ajouterJours_(aujourdhui_(), 7);
+    const id = 'E' + Utilities.formatDate(new Date(), TZ, 'yyMMddHHmmss');
+    ajouterLigne_(T.EFFACEMENTS, { id: id, cible: cible.valeur, ids_resa: resas.map(function (r) { return r.id; }).join(','),
+      demande_le: maintenant_(), execution_prevue: prevue, demande_par: ctx.qui, statut: 'prevu', fait_le: '' });
+    resas.forEach(function (r) { r.effacement_prevu = prevue; ecrireResa_(r); });
+    journal_(ctx.qui, 'effacement_demande', id, cible.valeur + ' · ' + resas.length + ' réservation(s) · le ' + prevue);
+    return { id: id, nb: resas.length, le: prevue };
+  });
+}
+
+function actAnnulerEffacement_(p, ctx) {
+  return verrou_(function () {
+    const e = lireTout_(T.EFFACEMENTS).filter(function (x) { return x.id === String(p.id || '') && x.statut === 'prevu'; })[0];
+    if (!e) throw err_('Demande introuvable ou déjà exécutée.');
+    ecrireCellules_(onglet_(T.EFFACEMENTS), e._ligne, COLS.Effacements, { statut: 'annule', fait_le: maintenant_() });
+    e.ids_resa.split(',').forEach(function (id) { const r = lireResa_(id); if (r) { r.effacement_prevu = ''; ecrireResa_(r); } });
+    journal_(ctx.qui, 'effacement_annule', e.id, e.cible);
+    return { id: e.id };
+  });
+}
+
+function actEffacements_() {
+  return lireTout_(T.EFFACEMENTS).filter(function (e) { return e.statut === 'prevu'; })
+    .map(function (e) { return { id: e.id, cible: e.cible, nb: e.ids_resa ? e.ids_resa.split(',').length : 0, le: e.execution_prevue, par: e.demande_par }; });
+}
+
+/* =============================== Jours précalculés =============================== */
+
+/** Version d'un jour : incrémentée à chaque modification de ce jour ; gardée en cache, et dans l'onglet Jours. */
+function versionJour_(date) {
+  const c = CacheService.getScriptCache().get('jv:' + date);
+  if (c !== null) return Number(c);
+  const l = ligneJour_(date);
+  const v = l ? Number(lireCellule_(onglet_(T.JOURS).getRange(l, 2).getDisplayValue())) || 0 : 0;
+  CacheService.getScriptCache().put('jv:' + date, String(v), 21600);
+  return v;
+}
+
+function lireJour_(date) {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('jj:' + date);
+  if (c) return JSON.parse(c);
+  const l = ligneJour_(date);
+  let j = { r: [], st: statsVides_() };
+  if (l) { try { j = JSON.parse(onglet_(T.JOURS).getRange(l, 3).getValue()); } catch (e) { j = calculerJour_(date, null); } }
+  cache.put('jj:' + date, JSON.stringify(j), 21600);
+  return j;
+}
+
+/** Recalcule un seul jour à partir des réservations de cette date (lecture ciblée), puis l'écrit (onglet + cache). */
+function majJour_(date, resasDuJour) {
+  const j = calculerJour_(date, resasDuJour);
+  const sh = onglet_(T.JOURS);
+  const l = ligneJour_(date);
+  const v = (l ? Number(lireCellule_(sh.getRange(l, 2).getDisplayValue())) || 0 : 0) + 1;
+  const txt = JSON.stringify(j);
+  if (l) sh.getRange(l, 2, 1, 2).setValues([[cellule_(String(v)), cellule_(txt)]]);
+  else ajouterLigne_(T.JOURS, { date: date, version: String(v), donnees: txt });
+  const cache = CacheService.getScriptCache();
+  cache.put('jj:' + date, txt, 21600);
+  cache.put('jv:' + date, String(v), 21600);
+  return v;
+}
+
+function calculerJour_(date, resasDuJour) {
+  const resas = resasDuJour || resasDeLaDate_(date);
+  const items = resas.slice().sort(function (a, b) { return a.heure.localeCompare(b.heure) || a.cree_le.localeCompare(b.cree_le); })
+    .map(compact_);
+  const st = statsVides_();
+  items.forEach(function (it) {
+    const s = st[it.sv];
+    if (it.s === 'n' || it.s === 'x') return;
+    s.nb++; s.att += it.c;
+    if (it.s === 'a' || it.s === 'p') s.arr += it.c;
+    if (it.s === 'c' || it.s === 'a') { if (it.z === 't') s.ter += it.c; else s.int += it.c; }
+  });
+  return { r: items, st: st };
+}
+
+function statsVides_() { return { m: { nb: 0, att: 0, arr: 0, int: 0, ter: 0 }, s: { nb: 0, att: 0, arr: 0, int: 0, ter: 0 } }; }
+
+/** Format court envoyé aux écrans (clés d'une ou deux lettres, seulement les champs utiles). */
+function compact_(r) {
+  const o = { i: r.id, d: r.date, sv: r.service === 'midi' ? 'm' : 's', h: r.heure, n: r.nom, c: Number(r.couverts) || 0,
+    z: CODE_ZONE[r.zone] || 'i', v: CODE_VENUE[r.venue] || 'r', s: CODE_STATUT[r.statut] || 'c', o: CODE_SOURCE[r.source] || 't' };
+  if (r.telephone) o.t = r.telephone;
+  if (r.allergie) o.al = r.allergie;
+  if (r.note) o.no = r.note;
+  if (r.tables) o.tb = r.tables;
+  if (r.effacement_prevu) o.ef = 1;
+  return o;
+}
+
+function joursPour_(dates) {
+  const out = {};
+  dates.forEach(function (d) { out[d] = { v: versionJour_(d), j: lireJour_(d) }; });
+  return out;
+}
+
+function ligneJour_(date) {
+  const sh = onglet_(T.JOURS);
+  const n = sh.getLastRow();
+  if (n < 2) return 0;
+  const f = sh.getRange(2, 1, n - 1, 1).createTextFinder(date).matchEntireCell(true).findNext();
+  return f ? f.getRow() : 0;
+}
+
+function resasDeLaDate_(date) {
+  const sh = onglet_(T.RESA);
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 2, n - 1, 1).createTextFinder(date).matchEntireCell(true).findAll()
+    .map(function (c) { return lireLigne_(sh, c.getRow()); }).filter(function (r) { return r.id && r.date === date; });
+}
+
+/** Nuit : reconstruit tous les jours à venir et récents depuis l'onglet Reservations (corrige toute dérive). */
+function recalculerTousLesJours_() {
+  const toutes = lireTout_(T.RESA);
+  const parDate = {};
+  const min = ajouterJours_(aujourdhui_(), -30);
+  toutes.forEach(function (r) { if (r.date >= min) (parDate[r.date] = parDate[r.date] || []).push(r); });
+  // Jours déjà précalculés mais vidés entre-temps
+  lireTout_(T.JOURS).forEach(function (j) { if (j.date >= min && !parDate[j.date]) parDate[j.date] = []; });
+  Object.keys(parDate).forEach(function (d) { majJour_(d, parDate[d]); });
+}
+
+/* =============================== Garde-fous =============================== */
+
+/** Limites des formulaires publics : champ piège, plafond horaire global, alerte mail en cas d'abus. */
+function limitePublique_(nom, p) {
+  if (p && p.site) { journal_('public', 'robot', '', nom); throw err_('Demande refusée.'); }
+  const cache = CacheService.getScriptCache();
+  const cle = 'pub:' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHH');
+  const n = Number(cache.get(cle) || 0) + 1;
+  cache.put(cle, String(n), 3700);
+  const max = entierReglage_('limite_publique_heure') || 60;
+  if (n > max) {
+    if (n === max + 1) {
+      journal_('public', 'abus', '', nom + ' : plus de ' + max + ' demandes en une heure');
+      alerte_('abus', 'Réservations du bistrot : trop de demandes publiques',
+        'Bonjour,\n\nLe module a reçu plus de ' + max + ' demandes publiques (connexion, réservation en ligne) en une heure. Les suivantes sont refusées jusqu\'à l\'heure prochaine.\n\nSi ce n\'est pas normal (robot), rien d\'autre à faire : la protection fonctionne. Si c\'est normal (forte affluence), augmentez le réglage « limite_publique_heure ».\n\nLe module de réservation');
+    }
+    throw err_('Trop de demandes en ce moment. Réessayez dans quelques minutes.');
+  }
+}
+
+function limiteCle_(cle, max, secondes, message) {
+  const cache = CacheService.getScriptCache();
+  const n = Number(cache.get('lim:' + cle) || 0) + 1;
+  cache.put('lim:' + cle, String(n), secondes);
+  if (n > max) throw err_(message);
+}
+
+/** Alerte mail : seulement pour les vraies pannes, une fois par jour et par type au maximum. */
+function alerte_(type, sujet, corps) {
+  try {
+    const cle = 'ALERTE_' + type;
+    const jour = aujourdhui_();
+    if (prop_(cle) === jour) return;
+    propSet_(cle, jour);
+    const dest = reglages_().alerte_mail || Session.getEffectiveUser().getEmail();
+    envoyerMail_(dest, sujet, corps, false);
+  } catch (e) { console.error('Alerte impossible : ' + e); }
+}
+
+/* =============================== Sauvegardes, purge, nettoyage =============================== */
+
+/* Fichiers Drive : API Drive v3 limitée aux fichiers créés par le module (portée drive.file). */
+function dossierSauvegardes_() {
+  const id = prop_('DOSSIER_SAUVEGARDES');
+  if (id) {
+    try { const f = Drive.Files.get(id, { fields: 'id,trashed' }); if (!f.trashed) return id; } catch (e) { /* recréé ci-dessous */ }
+  }
+  const d = Drive.Files.create({ name: 'Sauvegardes réservations bistrot – ' + (prop_('ENV') || '?').toUpperCase(), mimeType: 'application/vnd.google-apps.folder' });
+  propSet_('DOSSIER_SAUVEGARDES', d.id);
+  return d.id;
+}
+
+function listerSauvegardes_() {
+  const out = [];
+  let page = null;
+  do {
+    const r = Drive.Files.list({ q: "'" + dossierSauvegardes_() + "' in parents and trashed = false", fields: 'nextPageToken,files(id,name,createdTime,size)', pageSize: 200, pageToken: page });
+    (r.files || []).forEach(function (f) { if (/^sauvegarde-/.test(f.name)) out.push(f); });
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+
+function lireFichier_(id) {
+  const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media',
+    { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('lecture du fichier impossible (' + r.getResponseCode() + ')');
+  return r.getContentText('UTF-8');
+}
+
+/** Sauvegarde complète des onglets de données dans un fichier JSON (dossier dédié), relue pour contrôle, puis ménage au-delà de N jours. */
+function sauvegarder_(motif) {
+  const ss = classeur_();
+  const s = { module: 'reservations-bistrot', env: prop_('ENV'), version: VERSION, le: maintenant_(), motif: motif, onglets: {} };
+  Object.keys(COLS).forEach(function (nom) {
+    if (nom === T.SESSIONS) return;
+    const sh = ss.getSheetByName(nom);
+    const n = sh ? sh.getLastRow() : 0;
+    s.onglets[nom] = n > 1 ? sh.getRange(2, 1, n - 1, COLS[nom].length).getDisplayValues().map(function (l) { return l.map(lireCellule_); }) : [];
+  });
+  const nomFichier = 'sauvegarde-' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd-HHmm') + '-' + motif + '.json';
+  const f = Drive.Files.create({ name: nomFichier, parents: [dossierSauvegardes_()], mimeType: 'application/json' },
+    Utilities.newBlob(JSON.stringify(s), 'application/json', nomFichier));
+  const relu = JSON.parse(lireFichier_(f.id));
+  if (!relu.onglets || Object.keys(relu.onglets).length !== Object.keys(s.onglets).length) throw new Error('sauvegarde illisible après écriture');
+  const limite = Date.now() - entierReglage_('conservation_sauvegardes_jours') * 86400000;
+  listerSauvegardes_().forEach(function (x) {
+    if (new Date(x.createdTime).getTime() < limite) Drive.Files.update({ trashed: true }, x.id);
+  });
+  return { id: f.id, name: nomFichier };
+}
+
+function executerEffacements_() {
+  const auj = aujourdhui_();
+  lireTout_(T.EFFACEMENTS).filter(function (e) { return e.statut === 'prevu' && e.execution_prevue <= auj; }).forEach(function (e) {
+    const dates = {};
+    e.ids_resa.split(',').forEach(function (id) { const r = lireResa_(id); if (r) { anonymiser_(r); dates[r.date] = 1; } });
+    ecrireCellules_(onglet_(T.EFFACEMENTS), e._ligne, COLS.Effacements, { statut: 'fait', fait_le: maintenant_(), cible: '(effacé)' });
+    journal_('nuit', 'effacement_fait', e.id, Object.keys(dates).length + ' jour(s)');
+  });
+}
+
+/** Anonymisation après N ans ; mention d'allergie effacée après le jour du service. */
+function purgeRgpd_() {
+  const auj = aujourdhui_();
+  const limite = ajouterJours_(auj, -Math.round(365.25 * entierReglage_('conservation_resa_ans')));
+  let nAno = 0, nAll = 0;
+  lireTout_(T.RESA).forEach(function (r) {
+    if (!r.anonymise_le && r.date < limite) { anonymiser_(r); nAno++; }
+    else if (r.allergie && r.date < auj) { r.allergie = ''; ecrireResa_(r); nAll++; }
+  });
+  if (nAno || nAll) journal_('nuit', 'purge_rgpd', '', nAno + ' anonymisée(s), ' + nAll + ' allergie(s) effacée(s)');
+}
+
+function anonymiser_(r) {
+  Object.assign(r, { nom: 'Anonyme', telephone: '', tel_chiffres: '', email: '', allergie: '', note: '', jeton_annulation: '', refus_actus: '',
+    effacement_prevu: '', anonymise_le: maintenant_() });
+  ecrireResa_(r);
+}
+
+/** Sessions expirées et journal au-delà de la durée de conservation. */
+function nettoyer_() {
+  const now = Date.now();
+  lireTout_(T.SESSIONS).reverse().forEach(function (s) { if (Number(s.expire) < now) onglet_(T.SESSIONS).deleteRow(s._ligne); });
+  const mois = entierReglage_('conservation_journal_mois');
+  const limite = Utilities.formatDate(new Date(now - mois * 30.44 * 86400000), TZ, 'yyyy-MM-dd');
+  const sh = onglet_(T.JOURNAL);
+  const n = sh.getLastRow();
+  if (n < 2) return;
+  const dates = sh.getRange(2, 1, n - 1, 1).getDisplayValues();
+  let k = 0;
+  while (k < dates.length && lireCellule_(dates[k][0]).slice(0, 10) < limite) k++;
+  if (k > 0) sh.deleteRows(2, k);
+}
+
+/* =============================== Contrôles d'accès =============================== */
+
+function verifierAppareil_(jeton) {
+  if (typeof jeton !== 'string' || !/^[a-f0-9]{64}$/.test(jeton)) return null;
+  const h = hash_(jeton);
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('app:' + h);
+  if (c) return c === '-' ? null : JSON.parse(c);
+  const a = lireTout_(T.APPAREILS).filter(function (x) { return x.jeton_hash === h && x.actif === 'oui'; })[0];
+  const o = a ? { hash: h, nom: a.nom } : null;
+  cache.put('app:' + h, o ? JSON.stringify(o) : '-', 300);
+  return o;
+}
+
+function verifierSession_(jeton) {
+  if (typeof jeton !== 'string' || !/^[a-f0-9]{64}$/.test(jeton)) return null;
+  const h = hash_(jeton);
+  const cache = CacheService.getScriptCache();
+  let o = null;
+  const c = cache.get('ses:' + h);
+  if (c) o = JSON.parse(c);
+  else {
+    const s = lireTout_(T.SESSIONS).filter(function (x) { return x.jeton_hash === h; })[0];
+    if (s) o = { email: s.email, expire: Number(s.expire) };
+  }
+  if (!o || o.expire < Date.now()) return null;
+  const pa = patronActif_(o.email);
+  if (!pa) return null;
+  cache.put('ses:' + h, JSON.stringify(o), 21600);
+  return { hash: h, email: o.email, nom: pa.nom };
+}
+
+function supprimerSession_(h) {
+  CacheService.getScriptCache().remove('ses:' + h);
+  const s = lireTout_(T.SESSIONS).filter(function (x) { return x.jeton_hash === h; })[0];
+  if (s) onglet_(T.SESSIONS).deleteRow(s._ligne);
+}
+
+function patronActif_(email) {
+  const cache = CacheService.getScriptCache();
+  let liste = cache.get('patrons');
+  if (liste) liste = JSON.parse(liste);
+  else {
+    liste = lireTout_(T.ADMINS).filter(function (a) { return a.actif === 'oui'; }).map(function (a) { return { email: a.email, nom: a.nom }; });
+    cache.put('patrons', JSON.stringify(liste), 600);
+  }
+  return liste.filter(function (a) { return a.email === email; })[0] || null;
+}
+
+/* =============================== Mails =============================== */
+
+/**
+ * Envoi par l'API Gmail (autorisation « envoyer uniquement », sans lecture de la boîte).
+ * Mail client (pourClient = true) : refusé tant que l'alias n'est pas déclaré configuré, pour que « bbvpro » n'apparaisse jamais.
+ */
+function envoyerMail_(a, sujet, corps, pourClient) {
+  const g = reglages_();
+  const alias = g.alias_ok === 'oui' && !!g.expediteur;
+  if (pourClient && !alias) throw new Error('alias reservations@ non configuré : mail client non envoyé');
+  const from = alias ? '=?UTF-8?B?' + Utilities.base64Encode(g.nom_expediteur, Utilities.Charset.UTF_8) + '?= <' + g.expediteur + '>' : '';
+  const lignes = [];
+  if (from) lignes.push('From: ' + from, 'Reply-To: ' + g.expediteur);
+  lignes.push('To: ' + a, 'Subject: =?UTF-8?B?' + Utilities.base64Encode(sujet, Utilities.Charset.UTF_8) + '?=',
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
+    Utilities.base64Encode(corps, Utilities.Charset.UTF_8));
+  const raw = Utilities.base64EncodeWebSafe(lignes.join('\r\n'), Utilities.Charset.UTF_8);
+  Gmail.Users.Messages.send({ raw: raw }, 'me');
+}
+
+/* =============================== Installation =============================== */
+
+function installer_() {
+  const ss = classeur_();
+  ss.setSpreadsheetTimeZone(TZ);
+  Object.keys(COLS).forEach(function (nom) {
+    let sh = ss.getSheetByName(nom);
+    if (!sh) sh = ss.insertSheet(nom);
+    sh.getRange(1, 1, 1, COLS[nom].length).setValues([COLS[nom]]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  });
+  const f1 = ss.getSheetByName('Feuille 1') || ss.getSheetByName('Sheet1');
+  if (f1 && f1.getLastRow() === 0) ss.deleteSheet(f1);
+  const existants = lireReglagesBruts_();
+  Object.keys(REGLAGES).forEach(function (k) { if (!(k in existants)) ajouterLigne_(T.REGLAGES, { cle: k, valeur: REGLAGES[k][0], description: REGLAGES[k][2] }); });
+  // Premier patron : le propriétaire du compte, si la liste est vide.
+  if (!lireTout_(T.ADMINS).length) {
+    ajouterLigne_(T.ADMINS, { email: Session.getEffectiveUser().getEmail().toLowerCase(), nom: 'Compte BBV', actif: 'oui', ajoute_le: maintenant_(), ajoute_par: 'installation' });
+  }
+  if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'nuit'; })) {
+    ScriptApp.newTrigger('nuit').timeBased().atHour(3).everyDays(1).inTimezone(TZ).create();
+  }
+  dossierSauvegardes_();
+  CacheService.getScriptCache().removeAll(['reglages', 'patrons']);
+}
+
+/* =============================== Accès aux données =============================== */
+
+function classeur_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('classeur lié introuvable');
+  return ss;
+}
+
+function onglet_(nom) {
+  const sh = classeur_().getSheetByName(nom);
+  if (!sh) throw err_('Onglet « ' + nom + ' » absent : lancez autoriser() dans l\'éditeur.');
+  return sh;
+}
+
+function lireTout_(nom) {
+  const sh = onglet_(nom);
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const cols = COLS[nom];
+  return sh.getRange(2, 1, n - 1, cols.length).getDisplayValues().map(function (l, k) {
+    const o = { _ligne: k + 2 }; cols.forEach(function (c, i) { o[c] = lireCellule_(l[i]); }); return o;
+  });
+}
+
+function lireLigne_(sh, ligne) {
+  const cols = COLS[sh.getName()];
+  const l = sh.getRange(ligne, 1, 1, cols.length).getDisplayValues()[0];
+  const o = { _ligne: ligne }; cols.forEach(function (c, i) { o[c] = lireCellule_(l[i]); });
+  return o;
+}
+
+function lireResa_(id) {
+  if (!id) return null;
+  const sh = onglet_(T.RESA);
+  const n = sh.getLastRow();
+  if (n < 2) return null;
+  const f = sh.getRange(2, 1, n - 1, 1).createTextFinder(id).matchEntireCell(true).findNext();
+  return f ? lireLigne_(sh, f.getRow()) : null;
+}
+
+function ecrireResa_(r) {
+  const sh = onglet_(T.RESA);
+  const ligne = r._ligne || (function () { const x = lireResa_(r.id); return x ? x._ligne : 0; })();
+  if (!ligne) throw new Error('ligne de réservation introuvable : ' + r.id);
+  sh.getRange(ligne, 1, 1, COLS.Reservations.length).setValues([COLS.Reservations.map(function (c) { return cellule_(r[c]); })]);
+}
+
+/** Journal des actions : heure, qui (patron ou appareil), action, réservation, détail. */
+function journal_(qui, action, id, detail) {
+  try { ajouterLigne_(T.JOURNAL, { horodatage: maintenant_(), qui: qui || '', action: action, id: id || '', detail: detail || '' }); }
+  catch (e) { console.error('Journal : ' + e); }
+}
+
+function ajouterLigne_(nom, o) {
+  onglet_(nom).appendRow(COLS[nom].map(function (c) { return cellule_(o[c]); }));
+}
+
+function ecrireCellules_(sh, ligne, cols, valeurs) {
+  Object.keys(valeurs).forEach(function (c) { sh.getRange(ligne, cols.indexOf(c) + 1).setValue(cellule_(valeurs[c])); });
+}
+
+function resasDe_(cible) {
+  const sh = onglet_(T.RESA);
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const col = COLS.Reservations.indexOf(cible.type === 'tel' ? 'tel_chiffres' : 'email') + 1;
+  return sh.getRange(2, col, n - 1, 1).createTextFinder(cible.cle).matchEntireCell(true).findAll()
+    .map(function (c) { return lireLigne_(sh, c.getRow()); }).filter(function (r) { return !r.anonymise_le; });
+}
+
+function cibleEffacement_(q) {
+  const s = String(q || '').trim().toLowerCase();
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) return { type: 'email', cle: s, valeur: s };
+  const ch = s.replace(/\D/g, '');
+  if (ch.length >= 8) return { type: 'tel', cle: ch, valeur: s };
+  throw err_('Indiquez un téléphone complet ou une adresse e-mail.');
+}
+
+/* =============================== Réglages et propriétés =============================== */
+
+function lireReglagesBruts_() {
+  const o = {};
+  lireTout_(T.REGLAGES).forEach(function (r) { if (r.cle) o[r.cle.trim()] = String(r.valeur).trim(); });
+  return o;
+}
+
+function reglages_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('reglages');
+  if (c) return JSON.parse(c);
+  const o = {};
+  Object.keys(REGLAGES).forEach(function (k) { o[k] = REGLAGES[k][0]; });
+  const bruts = lireReglagesBruts_();
+  Object.keys(REGLAGES).forEach(function (k) {
+    if (k in bruts) { try { o[k] = valeurReglage_(REGLAGES[k][1], bruts[k]); } catch (e) { /* valeur invalide : défaut gardé */ } }
+  });
+  cache.put('reglages', JSON.stringify(o), 600);
+  return o;
+}
+
+function versionReglages_() { return prop_('REGLAGES_V') || '0'; }
+
+function entierReglage_(k) { return Number(reglages_()[k]) || Number(REGLAGES[k][0]) || 0; }
+
+/** Ce dont l'écran a besoin (clés courtes). */
+function reglagesEcran_() {
+  const g = reglages_();
+  return { ci: Number(g.capacite_interieur), ct: Number(g.capacite_terrasse), to: g.terrasse_ouverte === 'oui', jo: g.jours_ouverts,
+    fe: g.fermetures, md: g.midi_debut, mf: g.midi_fin, sd: g.soir_debut, sm: g.soir_fin_manger, sb: g.soir_fin_boire,
+    da: Number(g.delai_absent_min) };
+}
+
+function valeurReglage_(type, v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  switch (type) {
+    case 'entier': if (!/^\d{1,5}$/.test(s)) throw err_('Nombre entier attendu.'); return String(Number(s));
+    case 'ouinon': if (!/^(oui|non)$/i.test(s)) throw err_('« oui » ou « non » attendu.'); return s.toLowerCase();
+    case 'heure': { const m = s.match(/^(\d{1,2})\s*[:h]\s*(\d{2})$/); if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw err_('Heure attendue (ex. 12:00).'); return ('0' + m[1]).slice(-2) + ':' + m[2]; }
+    case 'jours': { const j = s.split(/[^0-9]+/).filter(String); if (!j.length || j.some(function (x) { return x < 1 || x > 7; })) throw err_('Jours de 1 (lundi) à 7 (dimanche), séparés par des virgules.'); return j.join(','); }
+    case 'dates': { if (!s) return ''; const d = s.split(/[\s,;]+/).filter(String); d.forEach(dateValide_); return d.sort().join(','); }
+    case 'email': if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) throw err_('Adresse e-mail attendue.'); return s.toLowerCase();
+    default: return texte_(s, 100);
+  }
+}
+
+function prop_(k) {
+  if (k === 'ENV') return typeof envFixe_ === 'function' ? envFixe_() : '';
+  return PropertiesService.getScriptProperties().getProperty(k);
+}
+
+/** Seule écriture autorisée dans les propriétés : une clé à la fois. */
+function propSet_(k, v) { PropertiesService.getScriptProperties().setProperty(k, v); }
+
+/* =============================== Règles métier =============================== */
+
+function serviceDeHeure_(h) {
+  if (h < '11:00') throw err_('Heure trop tôt (pas de réservation avant 11h).');
+  if (h < '15:00') return 'midi';
+  if (h < '17:00') throw err_('Pas de réservation entre 15h et 17h.');
+  return 'soir';
+}
+
+function resume_(r) {
+  return r.date + ' ' + r.heure + ' · ' + r.couverts + ' p. · ' + r.zone + ' · ' + r.venue + ' · ' + r.source;
+}
+
+/* =============================== Utilitaires =============================== */
+
+function verrou_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw err_('Le système est occupé, réessayez dans quelques secondes.');
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+function err_(m, code) { const e = new Error(m); e.utilisateur = true; e.code = code; return e; }
+
+/** Valeur écrite comme texte littéral : l'apostrophe empêche formules (= + - @) et conversions automatiques. */
+function cellule_(v) { const s = v === null || v === undefined ? '' : String(v); return s === '' ? '' : "'" + s; }
+
+function lireCellule_(v) { const s = String(v); return s.charAt(0) === "'" ? s.slice(1) : s; }
+
+function texte_(v, max) {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/[\u0000-\u001f\u007f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function entier_(v, min, max, libelle) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw err_(libelle + ' : entre ' + min + ' et ' + max + '.');
+  return n;
+}
+
+function choix_(v, libelle) { if (!v) throw err_(libelle + ' : choix manquant ou invalide.'); return v; }
+
+function dateValide_(v) {
+  const s = String(v || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw err_('Date invalide.');
+  const p = s.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  if (d.getUTCFullYear() !== p[0] || d.getUTCMonth() !== p[1] - 1 || d.getUTCDate() !== p[2]) throw err_('Date invalide : ' + s);
+  return s;
+}
+
+function heureValide_(v) { const s = String(v || ''); if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw err_('Heure invalide.'); return s; }
+
+function ajouterJours_(ymd, n) {
+  const p = ymd.split('-').map(Number);
+  return Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)), 'UTC', 'yyyy-MM-dd');
+}
+
+function aujourdhui_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+
+function maintenant_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
+
+function hash_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+function jetonAleatoire_() { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase(); }
