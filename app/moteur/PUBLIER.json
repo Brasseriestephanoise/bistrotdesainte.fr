@@ -1,4 +1,4 @@
 {
-  "test": { "version": "v1.1", "ref": "A_REMPLIR_APRES_LE_PREMIER_ENVOI_SUR_GITHUB" },
-  "prod": { "version": "v1.1", "ref": "A_REMPLIR_APRES_VALIDATION_SUR_TEST" }
+  "test": { "version": "v1.1", "ref": "b6c7eb621f74c844466a29de61fe65a92908ddc4" },
+  "prod": { "version": "v1.1", "ref": "b6c7eb621f74c844466a29de61fe65a92908ddc4" }
 }
