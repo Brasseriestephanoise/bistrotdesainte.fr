@@ -17,6 +17,7 @@ noms.forEach((n, k) => {
   call('enregistrer', { i: 'RX' + String(k).padStart(10, '0'), nouveau: true, d: auj, h: midi ? ['12:00','12:15','12:30','12:45','13:00','13:15'][k % 6] : ['18:00','19:00','19:30','20:00','20:30','21:00'][k % 6],
     n: n, t: '06 ' + String(10 + k) + ' 22 33 44', c: 2 + (k % 5), z: k % 7 === 0 ? 'x' : 'i', v: midi ? 'r' : ['b','m','d'][k % 3], o: k % 3 ? 't' : 'c', no: k % 4 === 0 ? 'Anniversaire' : '' }, J);
 });
+if (process.env.CONTACT === 'oui') [['alias_ok', 'oui'], ['expediteur', 'resa@exemple.fr'], ['dest_autre', 'contact@exemple.fr'], ['contact_ouvert', 'oui']].forEach(([k, v]) => call('reglage', { k, v }, null, S));
 fs.writeFileSync(__dirname + '/jetons.json', JSON.stringify({ J, S }));
 const typ = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 http.createServer((q, r) => {

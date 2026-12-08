@@ -147,4 +147,41 @@ const src = require('fs').readFileSync(__dirname + '/../moteur/Code.gs', 'utf8')
 ok(!/\.setProperties\s*\(|deleteAllProperties\s*\(/.test(src), 'propriétés écrites une par une');
 ok(!/\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write/.test(require('fs').readFileSync(__dirname + '/../src/app.js', 'utf8')), 'pas d\'innerHTML');
 
+
+// ---------- Bloc 5 : formulaire de contact ----------
+G.regler(null);
+const pub = (p) => ctx.api_({ a: 'contact', p, e: 'test' });
+ok(call('contactEtat', {}).r.ouvert === false, 'contact fermé par défaut');
+ok(/pas disponible/.test(pub({ sujet: 'autre', nom: 'A', email: 'a@b.fr', message: 'Bonjour', ms: 9000 }).m), 'envoi refusé tant que fermé');
+ctx.CacheService.getScriptCache().remove('pub:' + ctx.Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyyMMddHH'));
+const S2 = (() => { call('demanderCode', { email: 'proprietaire@exemple.fr' }); const brut = stats.mails[stats.mails.length - 1]; const c = Buffer.from(brut.split('\r\n\r\n')[1], 'base64').toString().match(/(\d{6})/)[1]; return call('connexion', { email: 'proprietaire@exemple.fr', code: c }).r.s; })();
+[['alias_ok', 'oui'], ['expediteur', 'resa@exemple.fr'], ['dest_autre', 'contact@exemple.fr'], ['dest_recrutement', 'emploi@exemple.fr'], ['contact_ouvert', 'oui']]
+  .forEach(([k, v]) => ok(call('reglage', { k, v }, null, S2).ok, 'réglage ' + k));
+ok(call('contactEtat', {}).r.ouvert === true, 'contact ouvert');
+ctx.CacheService.getScriptCache().remove('pub:' + ctx.Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyyMMddHH'));
+const nb0 = stats.mails.length;
+ok(!pub({ sujet: 'autre', nom: 'Robot', email: 'r@b.fr', message: 'Bonjour', ms: 500 }).ok, 'rempli trop vite = robot');
+ok(!pub({ sujet: 'autre', nom: 'Robot', email: 'r@b.fr', message: 'Bonjour', ms: 9000, site: 'x' }).ok, 'champ piège');
+ok(!pub({ sujet: 'inconnu', nom: 'A', email: 'a@b.fr', message: 'Bonjour', ms: 9000 }).ok, 'sujet inconnu');
+ok(!pub({ sujet: 'autre', nom: 'A', email: 'pasunmail', message: 'Bonjour', ms: 9000 }).ok, 'email invalide');
+let rc = pub({ sujet: 'groupe', nom: 'Léa <b>Martin</b>', email: 'Lea@Exemple.fr', tel: '06 11 22 33 44', message: 'Bonjour,\n\nNous serons 14 samedi.\n=HYPERLINK', ms: 9000 });
+ok(rc.ok && stats.mails.length === nb0 + 1, 'message envoyé');
+const m1 = stats.mails[stats.mails.length - 1];
+ok(/^To: contact@exemple\.fr/m.test(m1) && /^Reply-To: lea@exemple\.fr/m.test(m1) && /^From: .*<resa@exemple\.fr>/m.test(m1), 'groupe sans adresse dédiée → contact, répondre au visiteur, depuis l\'alias');
+const corpsM = Buffer.from(m1.split('\r\n\r\n')[1], 'base64').toString();
+ok(corpsM.includes('Nous serons 14 samedi.') && !corpsM.includes('<b>'), 'retours à la ligne gardés, chevrons retirés');
+ok(pub({ sujet: 'groupe', nom: 'Léa Martin', email: 'lea@exemple.fr', message: 'Bonjour,\n\nNous serons 14 samedi.\n=HYPERLINK', ms: 9000 }).r.deja && stats.mails.length === nb0 + 1, 'double clic : pas de 2e mail');
+const ligneMsg = sheets.Messages.rows[sheets.Messages.rows.length - 1];
+ok(ligneMsg.join('|').indexOf('samedi') < 0 && !ligneMsg.some(c => String(c).startsWith('#FORMULE#')), 'texte du message non conservé');
+const pdf = Buffer.from('%PDF-1.4 essai').toString('base64');
+rc = pub({ sujet: 'recrutement', nom: 'Paul', email: 'paul@exemple.fr', message: 'Candidature serveur', ms: 9000, pj: { nom: 'cv.pdf', b64: pdf } });
+const m2 = stats.mails[stats.mails.length - 1];
+ok(rc.ok && /^To: emploi@exemple\.fr/m.test(m2) && /multipart\/mixed/.test(m2) && /filename="cv\.pdf"/.test(m2), 'candidature avec PDF vers l\'adresse dédiée');
+ok(!pub({ sujet: 'recrutement', nom: 'Paul', email: 'paul2@exemple.fr', message: 'Candidature', ms: 9000, pj: { nom: 'cv.pdf', b64: Buffer.from('MZ exe').toString('base64') } }).ok, 'faux PDF refusé');
+const r4 = [1, 2, 3, 4].map(i => pub({ sujet: 'autre', nom: 'X', email: 'x1@exemple.fr', message: 'Message numéro ' + i, ms: 9000 }));
+ok(r4[0].ok && r4[1].ok && r4[2].ok && !r4[3].ok, '3 messages / heure / adresse');
+ok(!/@bistrotdesainte/.test(require('fs').readFileSync(__dirname + '/../src/contact.js', 'utf8')) && !/@bistrotdesainte/.test(src), 'aucune adresse du bistrot dans les fichiers publics');
+G.regler(new Date(Date.now() + 31 * 86400000)); const avantN = sheets.Messages.rows.length; ctx.nuit(); G.regler(null);
+ok(avantN > 1 && sheets.Messages.rows.length === 1, 'traces effacées après 30 jours');
+
 console.log('MOTEUR : ' + nbOk + ' contrôles OK');

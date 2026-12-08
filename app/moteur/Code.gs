@@ -1,6 +1,6 @@
 /**
  * Module de réservation – Le Bistrot de Sainté · MOTEUR (API de données)
- * Version v1.1 – migration BBV (bloc 2), socle de garde-fous (bloc 3), architecture rapide (bloc 4).
+ * Version v1.2 – v1.1 (blocs 2, 3, 4) + formulaire de contact public du site (bloc 5).
  * Aucune adresse e-mail du bistrot dans ce fichier public : l'adresse d'envoi est un réglage (onglet Reglages).
  *
  * Script lié à son classeur (TEST ou PROD), créé et publié par le « Déployeur Réservations Bistrot ».
@@ -13,12 +13,12 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v1.1';
+const VERSION = 'v1.2';
 const TZ = 'Europe/Paris';
 
 const T = {
   RESA: 'Reservations', JOURS: 'Jours', APPAREILS: 'Appareils', ADMINS: 'Patrons', SESSIONS: 'Sessions',
-  REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements'
+  REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements', MESSAGES: 'Messages'
 };
 const COLS = {
   Reservations: ['id', 'date', 'service', 'heure', 'nom', 'telephone', 'tel_chiffres', 'email', 'couverts', 'zone', 'venue',
@@ -30,7 +30,8 @@ const COLS = {
   Sessions: ['jeton_hash', 'email', 'expire', 'cree_le'],
   Reglages: ['cle', 'valeur', 'description'],
   Journal: ['horodatage', 'qui', 'action', 'id', 'detail'],
-  Effacements: ['id', 'cible', 'ids_resa', 'demande_le', 'execution_prevue', 'demande_par', 'statut', 'fait_le']
+  Effacements: ['id', 'cible', 'ids_resa', 'demande_le', 'execution_prevue', 'demande_par', 'statut', 'fait_le'],
+  Messages: ['recu_le', 'sujet', 'nom', 'email', 'telephone', 'longueur', 'piece_jointe', 'empreinte', 'statut']
 };
 
 /** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
@@ -57,7 +58,22 @@ const REGLAGES = {
   alerte_mail: ['', 'email', 'Adresse qui reçoit les alertes de panne (vide = propriétaire du compte)'],
   alias_ok: ['non', 'ouinon', 'L\'alias « réservations » du bistrot est configuré dans Gmail (« oui » obligatoire avant tout mail client)'],
   expediteur: ['', 'email', 'Adresse d\'envoi des mails : l\'alias « réservations » du bistrot configuré dans Gmail'],
-  nom_expediteur: ['Le Bistrot de Sainté', 'texte', 'Nom affiché des mails']
+  nom_expediteur: ['Le Bistrot de Sainté', 'texte', 'Nom affiché des mails'],
+  // Formulaire de contact du site (bloc 5). Les adresses restent ici, côté serveur, jamais dans les pages.
+  contact_ouvert: ['non', 'ouinon', 'Formulaire de contact du site actif (« oui » une fois les adresses ci-dessous remplies et l\'alias configuré)'],
+  dest_autre: ['', 'email', 'Contact : adresse « contact » du bistrot (autre demande, et repli de tous les sujets)'],
+  dest_groupe: ['', 'email', 'Contact : adresse pour « Réservation de groupe » (vide = adresse contact)'],
+  dest_privatisation: ['', 'email', 'Contact : adresse pour « Privatisation » (vide = adresse contact)'],
+  dest_evenements: ['', 'email', 'Contact : adresse pour « Expo ou concert » (vide = adresse contact)'],
+  dest_recrutement: ['', 'email', 'Contact : adresse pour « Candidature » (vide = adresse contact)'],
+  dest_presse: ['', 'email', 'Contact : adresse pour « Presse / partenariat » (vide = adresse contact)'],
+  contact_max_heure: ['20', 'entier', 'Contact : messages max par heure (au-delà : refus + alerte)'],
+  contact_conservation_jours: ['30', 'entier', 'Contact : jours de conservation de la trace des messages (le texte n\'est jamais gardé)']
+};
+
+const SUJETS = {
+  groupe: 'Réservation de groupe', privatisation: 'Privatisation', evenements: 'Proposer une expo ou un concert',
+  recrutement: 'Candidature', presse: 'Presse / partenariat', autre: 'Autre demande'
 };
 
 const STATUTS = { c: 'confirmee', a: 'arrivee', p: 'partie', x: 'absent', n: 'annulee' };
@@ -97,7 +113,8 @@ function nuit() {
     ['effacements', executerEffacements_],
     ['purge RGPD', purgeRgpd_],
     ['recalcul des jours', recalculerTousLesJours_],
-    ['nettoyage', nettoyer_]
+    ['nettoyage', nettoyer_],
+    ['messages du site', purgerMessages_]
   ];
   const echecs = [];
   etapes.forEach(function (et) {
@@ -118,6 +135,8 @@ function ACTIONS_() {
     ping: ['public', actPing_],
     demanderCode: ['public', actDemanderCode_],
     connexion: ['public', actConnexion_],
+    contactEtat: ['public', actContactEtat_],
+    contact: ['public', actContact_],
     jour: ['equipe', actJour_],
     fiche: ['equipe', actFiche_],
     enregistrer: ['equipe', actEnregistrer_],
@@ -221,6 +240,74 @@ function actConnexion_(p) {
   cache.put('ses:' + hash_(jeton), JSON.stringify({ email: email, nom: patron.nom, expire: expire }), 21600);
   journal_(email, 'connexion', '', '');
   return { s: jeton, email: email, nom: patron.nom, expire: expire };
+}
+
+/* =============================== Actions : formulaire de contact (bloc 5) =============================== */
+
+/** Le formulaire ne s'affiche que si le serveur est prêt à envoyer (sinon le site garde son repli). */
+function actContactEtat_() { return { ouvert: contactPret_() }; }
+
+function contactPret_() {
+  const g = reglages_();
+  return g.contact_ouvert === 'oui' && !!g.dest_autre && g.alias_ok === 'oui' && !!g.expediteur;
+}
+
+/** Message du formulaire public : contrôles anti-robot, envoi par mail à l'adresse du sujet, « répondre à » = le visiteur. */
+function actContact_(p) {
+  if (!contactPret_()) throw err_('Le formulaire n\'est pas disponible pour le moment. Appelez-nous.');
+  limitePublique_('contact', p);
+  if (Number(p.ms) < 3000) { journal_('public', 'robot', '', 'contact rempli en ' + Number(p.ms) + ' ms'); throw err_('Demande refusée.'); }
+  const sujet = Object.prototype.hasOwnProperty.call(SUJETS, p.sujet) ? p.sujet : '';
+  if (!sujet) throw err_('Choisissez un sujet.');
+  const nom = texte_(p.nom, 80);
+  const email = String(p.email || '').trim().toLowerCase().slice(0, 120);
+  const tel = texte_(p.tel, 25);
+  const message = texteLong_(p.message, 4000);
+  if (!nom) throw err_('Indiquez votre nom.');
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(email)) throw err_('Adresse e-mail invalide.');
+  if (tel && !/^[0-9+().\s-]{6,25}$/.test(tel)) throw err_('Téléphone invalide.');
+  if (message.length < 5) throw err_('Écrivez votre message.');
+  const pj = sujet === 'recrutement' ? pieceJointe_(p.pj) : null;
+  const g = reglages_();
+  const max = entierReglage_('contact_max_heure') || 20;
+  const cache = CacheService.getScriptCache();
+  const cleH = 'ct:' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHH');
+  const n = Number(cache.get(cleH) || 0) + 1;
+  cache.put(cleH, String(n), 3700);
+  if (n > max) {
+    if (n === max + 1) alerte_('abus_contact', 'Site du bistrot : trop de messages par le formulaire de contact',
+      'Bonjour,\n\nLe formulaire de contact du site a reçu plus de ' + max + ' messages en une heure. Les suivants sont refusés jusqu\'à l\'heure prochaine (les visiteurs voient le numéro de téléphone).\n\nSi c\'est un robot, rien à faire : la protection fonctionne. Si c\'est normal, augmentez le réglage « contact_max_heure ».\n\nLe module de réservation');
+    throw err_('Trop de messages en ce moment. Appelez-nous ou réessayez plus tard.');
+  }
+  limiteCle_('contact:' + email, 3, 3600, 'Vous avez déjà envoyé plusieurs messages. Nous vous répondons rapidement.');
+  const empreinte = hash_(email + '|' + sujet + '|' + message).slice(0, 16);
+  if (cache.get('ctd:' + empreinte)) return { envoye: true, deja: true };
+  const dest = g['dest_' + sujet] || g.dest_autre;
+  const corps = 'Nouveau message depuis le formulaire du site.\n\nSujet : ' + SUJETS[sujet] + '\nNom : ' + nom + '\nE-mail : ' + email +
+    (tel ? '\nTéléphone : ' + tel : '') + (pj ? '\nPièce jointe : ' + pj.nom : '') + '\n\n' + message +
+    '\n\n—\nRépondez directement à ce mail : la réponse part au visiteur.';
+  envoyerMail_(dest, '[Site] ' + SUJETS[sujet] + ' – ' + nom, corps, false, { replyTo: email, pj: pj });
+  cache.put('ctd:' + empreinte, '1', 600);
+  verrou_(function () {
+    ajouterLigne_(T.MESSAGES, { recu_le: maintenant_(), sujet: sujet, nom: nom, email: email, telephone: tel, longueur: String(message.length),
+      piece_jointe: pj ? pj.nom : '', empreinte: empreinte, statut: 'envoye' });
+  });
+  if (sujet === 'privatisation') accrochePrivatisation_({ nom: nom, email: email, tel: tel, message: message });
+  return { envoye: true };
+}
+
+/** Point d'accroche du lot 3 : la demande de devis de privatisation sera créée ici dans l'appli. Rien pour l'instant. */
+function accrochePrivatisation_(demande) { return demande && null; }
+
+/** Pièce jointe de candidature : PDF uniquement, 2 Mo maximum, vérifié sur son contenu et pas seulement son nom. */
+function pieceJointe_(pj) {
+  if (!pj || !pj.b64) return null;
+  const nom = texte_(pj.nom, 80).replace(/[^\wÀ-ÿ .()-]/g, '_') || 'candidature.pdf';
+  let octets;
+  try { octets = Utilities.base64Decode(String(pj.b64)); } catch (e) { throw err_('Pièce jointe illisible.'); }
+  if (octets.length > 2 * 1024 * 1024) throw err_('Pièce jointe trop lourde (2 Mo maximum).');
+  if (!(octets[0] === 0x25 && octets[1] === 0x50 && octets[2] === 0x44 && octets[3] === 0x46)) throw err_('Seuls les fichiers PDF sont acceptés.');
+  return { nom: /\.pdf$/i.test(nom) ? nom : nom + '.pdf', b64: Utilities.base64Encode(octets) };
 }
 
 /* =============================== Actions : équipe =============================== */
@@ -752,6 +839,18 @@ function nettoyer_() {
   if (k > 0) sh.deleteRows(2, k);
 }
 
+/** Trace des messages du formulaire (sans leur texte) effacée au-delà de la durée réglée. */
+function purgerMessages_() {
+  const sh = onglet_(T.MESSAGES);
+  const n = sh.getLastRow();
+  if (n < 2) return;
+  const limite = Utilities.formatDate(new Date(Date.now() - entierReglage_('contact_conservation_jours') * 86400000), TZ, 'yyyy-MM-dd');
+  const dates = sh.getRange(2, 1, n - 1, 1).getDisplayValues();
+  let k = 0;
+  while (k < dates.length && lireCellule_(dates[k][0]).slice(0, 10) < limite) k++;
+  if (k > 0) sh.deleteRows(2, k);
+}
+
 /* =============================== Contrôles d'accès =============================== */
 
 function verifierAppareil_(jeton) {
@@ -807,16 +906,25 @@ function patronActif_(email) {
  * Envoi par l'API Gmail (autorisation « envoyer uniquement », sans lecture de la boîte).
  * Mail client (pourClient = true) : refusé tant que l'alias n'est pas déclaré configuré, pour que « bbvpro » n'apparaisse jamais.
  */
-function envoyerMail_(a, sujet, corps, pourClient) {
+function envoyerMail_(a, sujet, corps, pourClient, opt) {
+  opt = opt || {};
   const g = reglages_();
   const alias = g.alias_ok === 'oui' && !!g.expediteur;
   if (pourClient && !alias) throw new Error('alias reservations@ non configuré : mail client non envoyé');
   const from = alias ? '=?UTF-8?B?' + Utilities.base64Encode(g.nom_expediteur, Utilities.Charset.UTF_8) + '?= <' + g.expediteur + '>' : '';
   const lignes = [];
-  if (from) lignes.push('From: ' + from, 'Reply-To: ' + g.expediteur);
-  lignes.push('To: ' + a, 'Subject: =?UTF-8?B?' + Utilities.base64Encode(sujet, Utilities.Charset.UTF_8) + '?=',
-    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
-    Utilities.base64Encode(corps, Utilities.Charset.UTF_8));
+  if (from) lignes.push('From: ' + from);
+  const repondre = opt.replyTo || (alias ? g.expediteur : '');
+  if (repondre) lignes.push('Reply-To: ' + repondre);
+  lignes.push('To: ' + a, 'Subject: =?UTF-8?B?' + Utilities.base64Encode(sujet, Utilities.Charset.UTF_8) + '?=', 'MIME-Version: 1.0');
+  const texte = ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', Utilities.base64Encode(corps, Utilities.Charset.UTF_8)];
+  if (opt.pj) {
+    const b = 'bds' + Utilities.getUuid().replace(/-/g, '');
+    lignes.push('Content-Type: multipart/mixed; boundary="' + b + '"', '', '--' + b);
+    Array.prototype.push.apply(lignes, texte);
+    lignes.push('--' + b, 'Content-Type: application/pdf; name="' + opt.pj.nom + '"', 'Content-Disposition: attachment; filename="' + opt.pj.nom + '"',
+      'Content-Transfer-Encoding: base64', '', opt.pj.b64.replace(/(.{76})/g, '$1\r\n'), '--' + b + '--');
+  } else Array.prototype.push.apply(lignes, texte);
   const raw = Utilities.base64EncodeWebSafe(lignes.join('\r\n'), Utilities.Charset.UTF_8);
   Gmail.Users.Messages.send({ raw: raw }, 'me');
 }
@@ -1013,6 +1121,12 @@ function lireCellule_(v) { const s = String(v); return s.charAt(0) === "'" ? s.s
 function texte_(v, max) {
   if (v === null || v === undefined) return '';
   return String(v).replace(/[\u0000-\u001f\u007f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Texte long (message) : garde les retours à la ligne, retire le reste des caractères de contrôle et les chevrons. */
+function texteLong_(v, max) {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f<>]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 }
 
 function entier_(v, min, max, libelle) {

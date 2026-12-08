@@ -82,7 +82,8 @@ function creer() {
       getUuid: () => crypto.randomUUID(),
       DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
       computeDigest: (a, s) => Array.from(crypto.createHash('sha256').update(s, 'utf8').digest()).map(b => b > 127 ? b - 256 : b),
-      base64Encode: (s) => Buffer.from(s, 'utf8').toString('base64'),
+      base64Encode: (s) => (Array.isArray(s) ? Buffer.from(s.map(b => b & 255)) : Buffer.from(s, 'utf8')).toString('base64'),
+      base64Decode: (s) => Array.from(Buffer.from(s, 'base64')).map(b => b > 127 ? b - 256 : b),
       base64EncodeWebSafe: (s) => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
       newBlob: (data) => ({ data }),
       formatDate(d, tz, f) {
