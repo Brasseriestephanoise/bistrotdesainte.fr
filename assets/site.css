@@ -386,3 +386,16 @@ section.court{padding-block:0 60px}
 .carte-soir~.note{margin-top:6px}
 .court .pour-boire{max-width:560px}
 @media (max-width:860px){.carte-soir{grid-template-columns:1fr;gap:28px}}
+
+/* /nos-boissons/ et listes de prix (09/12/2026, 17h29) : colonnes alignées en haut, titres comme /le-soir/, prix sur la 1re ligne, notes groupées */
+.liste li{align-items:baseline}
+.boissons-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:34px 40px}
+.boissons-cols>.rub{min-width:0;display:grid;grid-row:span 2;grid-template-rows:subgrid;row-gap:0}
+.boissons-cols .rub h3{align-self:end}
+.boissons-cols .liste{align-content:start}
+.boissons-cols .rub h3{font:800 1.5rem/1.15 var(--f);color:var(--vert);letter-spacing:-.01em;padding-bottom:5px;border-bottom:3px solid var(--vert);margin:0 0 4px}
+.notes-bois{margin-top:22px;padding:16px 20px;background:var(--creme-2);border-radius:8px;color:var(--gris);font-size:.88rem;display:grid;gap:10px}
+.notes-bois .n3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 40px}
+.notes-bois p{margin:0}
+.notes-bois .bas{padding-top:10px;border-top:1px dashed var(--ligne)}
+@media (max-width:860px){.boissons-cols,.notes-bois .n3{grid-template-columns:1fr}.boissons-cols{gap:28px}}
