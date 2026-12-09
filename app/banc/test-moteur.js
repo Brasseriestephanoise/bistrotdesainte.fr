@@ -150,7 +150,7 @@ ok(!/\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write/.test(requir
 
 // ---------- Bloc 5 : formulaire de contact ----------
 G.regler(null);
-const pub = (p) => ctx.api_({ a: 'contact', p, e: 'test' });
+const pub = (p) => ctx.api_({ a: 'contact', p: Object.assign({ tel: '06 11 22 33 44' }, p), e: 'test' });
 ok(call('contactEtat', {}).r.ouvert === false, 'contact fermé par défaut');
 ok(/pas disponible/.test(pub({ sujet: 'autre', nom: 'A', email: 'a@b.fr', message: 'Bonjour', ms: 9000 }).m), 'envoi refusé tant que fermé');
 ctx.CacheService.getScriptCache().remove('pub:' + ctx.Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyyMMddHH'));
@@ -164,6 +164,10 @@ ok(!pub({ sujet: 'autre', nom: 'Robot', email: 'r@b.fr', message: 'Bonjour', ms:
 ok(!pub({ sujet: 'autre', nom: 'Robot', email: 'r@b.fr', message: 'Bonjour', ms: 9000, site: 'x' }).ok, 'champ piège');
 ok(!pub({ sujet: 'inconnu', nom: 'A', email: 'a@b.fr', message: 'Bonjour', ms: 9000 }).ok, 'sujet inconnu');
 ok(!pub({ sujet: 'autre', nom: 'A', email: 'pasunmail', message: 'Bonjour', ms: 9000 }).ok, 'email invalide');
+ok(/téléphone/i.test(pub({ sujet: 'autre', nom: 'A', email: 'a@b.fr', tel: '', message: 'Bonjour', ms: 9000 }).m), 'v1.5 : téléphone obligatoire');
+ok(/10 chiffres/.test(pub({ sujet: 'autre', nom: 'A', email: 'a@b.fr', tel: '06 12 34', message: 'Bonjour', ms: 9000 }).m), 'v1.5 : téléphone trop court refusé');
+ok(!pub({ sujet: 'autre', nom: 'A', email: 'a@b.fr', tel: '06 12 abc 34 56 78', message: 'Bonjour', ms: 9000 }).ok, 'v1.5 : lettres refusées');
+ok(ctx.telValide_('06.12.34.56.78') && ctx.telValide_('+33 6 12 34 56 78') && ctx.telValide_('0612345678') && !ctx.telValide_('+33 6'), 'v1.5 : formats français et international');
 let rc = pub({ sujet: 'groupe', nom: 'Léa <b>Martin</b>', email: 'Lea@Exemple.fr', tel: '06 11 22 33 44', message: 'Bonjour,\n\nNous serons 14 samedi.\n=HYPERLINK', ms: 9000 });
 ok(rc.ok && stats.mails.length === nb0 + 1, 'message envoyé');
 const m1 = stats.mails[stats.mails.length - 1];

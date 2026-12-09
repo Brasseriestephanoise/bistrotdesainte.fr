@@ -63,28 +63,58 @@
     SUJETS.forEach(function (s) { sujet.appendChild(el('option', { value: s[0], text: s[1], selected: s[0] === pre })); });
     var nom = el('input', { id: 'bds-nom', name: 'nom', autocomplete: 'name', maxlength: '80', required: true });
     var email = el('input', { id: 'bds-email', name: 'email', type: 'email', autocomplete: 'email', maxlength: '120', required: true });
-    var tel = el('input', { id: 'bds-tel', name: 'tel', type: 'tel', autocomplete: 'tel', maxlength: '25' });
+    var tel = el('input', { id: 'bds-tel', name: 'tel', type: 'tel', autocomplete: 'tel', maxlength: '25', required: true });
     var msg = el('textarea', { id: 'bds-msg', name: 'message', maxlength: '4000', required: true });
     var fichier = el('input', { id: 'bds-pj', name: 'pj', type: 'file', accept: 'application/pdf,.pdf' });
     var zonePj = el('div', null, el('label', { for: 'bds-pj', text: 'CV en PDF (facultatif, 2 Mo maximum)' }), fichier);
     var piege = el('div', { class: 'bds-pi', 'aria-hidden': 'true' }, el('label', { for: 'bds-site', text: 'Ne pas remplir' }), el('input', { id: 'bds-site', name: 'site', tabindex: '-1', autocomplete: 'off' }));
     var info = el('div', { role: 'status', 'aria-live': 'polite' });
+    var aide = {};
+    ['nom', 'email', 'tel', 'msg'].forEach(function (k) { aide[k] = el('div', { id: 'bds-aide-' + k, class: 'bds-e', 'aria-live': 'polite' }); });
     var btn = el('button', { class: 'bds-b', type: 'submit', text: 'Envoyer' });
     function majPj() { zonePj.style.display = sujet.value === 'recrutement' ? '' : 'none'; }
     sujet.addEventListener('change', majPj);
     var f = el('form', { class: 'bds-f', novalidate: true },
       el('div', null, el('label', { for: 'bds-sujet', text: 'Sujet' }), sujet),
-      el('div', { class: 'bds-2' }, el('div', null, el('label', { for: 'bds-nom', text: 'Nom' }), nom), el('div', null, el('label', { for: 'bds-email', text: 'E-mail' }), email)),
-      el('div', null, el('label', { for: 'bds-tel', text: 'Téléphone (facultatif)' }), tel),
-      el('div', null, el('label', { for: 'bds-msg', text: 'Message' }), msg),
+      el('div', { class: 'bds-2' }, el('div', null, el('label', { for: 'bds-nom', text: 'Nom' }), nom, aide.nom), el('div', null, el('label', { for: 'bds-email', text: 'E-mail' }), email, aide.email)),
+      el('div', null, el('label', { for: 'bds-tel', text: 'Téléphone' }), tel, aide.tel),
+      el('div', null, el('label', { for: 'bds-msg', text: 'Message' }), msg, aide.msg),
       zonePj, piege, btn, info,
-      el('p', { class: 'bds-m', text: 'Vos coordonnées servent uniquement à vous répondre. Votre message nous est transmis par e-mail ; le site n\'en garde qu\'une trace sans son contenu, effacée après 30 jours.' }));
+      el('p', { class: 'bds-m', text: 'Vos coordonnées servent uniquement à vous répondre (le téléphone, seulement à vous rappeler si besoin). Votre message nous est transmis par e-mail ; le site n\'en garde qu\'une trace sans son contenu, effacée après 30 jours.' }));
     majPj();
+
+    // Nom, e-mail, téléphone et message obligatoires : bouton bloqué et message sous le champ tant qu'ils ne sont pas bons.
+    function telOk(t) { t = t.trim(); var n = t.replace(/\D/g, '').length; return /^\+?[0-9][0-9 .()\-]*$/.test(t) && n >= 10 && n <= 15; }
+    var champs = {
+      nom: [nom, function (v) { return v.trim() ? '' : 'Indiquez votre nom.'; }],
+      email: [email, function (v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()) ? '' : 'Indiquez une adresse e-mail valide.'; }],
+      tel: [tel, function (v) { return telOk(v) ? '' : (v.trim() ? 'Numéro invalide : au moins 10 chiffres (ex. 06 12 34 56 78 ou +33 6…).' : 'Indiquez votre numéro de téléphone.'); }],
+      msg: [msg, function (v) { return v.trim().length >= 5 ? '' : 'Écrivez votre message.'; }]
+    };
+    function verifier() {
+      var ok = !!sujet.value;
+      Object.keys(champs).forEach(function (k) {
+        var c = champs[k], e = c[1](c[0].value);
+        if (e) ok = false;
+        aide[k].textContent = c[0].getAttribute('data-vu') ? e : '';
+        c[0].setAttribute('aria-invalid', e && c[0].getAttribute('data-vu') ? 'true' : 'false');
+      });
+      btn.disabled = !ok;
+      return ok;
+    }
+    Object.keys(champs).forEach(function (k) {
+      var c = champs[k][0];
+      c.setAttribute('aria-describedby', 'bds-aide-' + k);
+      c.addEventListener('input', verifier);
+      c.addEventListener('blur', function () { c.setAttribute('data-vu', '1'); verifier(); });
+    });
+    sujet.addEventListener('change', verifier);
+    verifier();
 
     f.addEventListener('submit', function (ev) {
       ev.preventDefault();
       info.className = ''; info.textContent = '';
-      var err = !sujet.value ? 'Choisissez un sujet.' : !nom.value.trim() ? 'Indiquez votre nom.' : !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim()) ? 'Adresse e-mail invalide.' : msg.value.trim().length < 5 ? 'Écrivez votre message.' : '';
+      var err = !sujet.value ? 'Choisissez un sujet.' : !nom.value.trim() ? 'Indiquez votre nom.' : !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim()) ? 'Adresse e-mail invalide.' : !telOk(tel.value) ? 'Indiquez un numéro de téléphone valide (au moins 10 chiffres).' : msg.value.trim().length < 5 ? 'Écrivez votre message.' : '';
       var fic = sujet.value === 'recrutement' && fichier.files && fichier.files[0];
       if (!err && fic && fic.size > 2 * 1024 * 1024) err = 'Le PDF dépasse 2 Mo.';
       if (!err && fic && !/\.pdf$/i.test(fic.name)) err = 'Seuls les fichiers PDF sont acceptés.';

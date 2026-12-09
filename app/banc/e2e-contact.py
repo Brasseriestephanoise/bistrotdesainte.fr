@@ -17,6 +17,10 @@ with sync_playwright() as p:
     t0=time.time(); pg.goto(URL + '?sujet=privatisation#nous-ecrire'); pg.wait_for_selector('form.bds-f', timeout=15000); t_form=time.time()-t0
     print('B ouvert : formulaire après %.1f s (1re visite) | repli caché =' % t_form, not pg.locator('.repli').is_visible(), '| sujet présélectionné =', pg.input_value('#bds-sujet'))
     pg.fill('#bds-nom','Léa Martin'); pg.fill('#bds-email','lea@exemple.fr'); pg.fill('#bds-msg','Bonjour, nous voudrions privatiser l\'étage pour 40 personnes le 12 février.')
+    print('   sans téléphone : bouton bloqué =', pg.locator('button.bds-b').is_disabled())
+    pg.fill('#bds-tel','06 12'); pg.locator('#bds-tel').blur(); print('   téléphone trop court : message =', pg.inner_text('#bds-aide-tel'), '| bloqué =', pg.locator('button.bds-b').is_disabled())
+    pg.screenshot(path='contact-tel.png')
+    pg.fill('#bds-tel','06 12 34 56 78'); print('   téléphone bon : bouton actif =', pg.locator('button.bds-b').is_enabled(), '| message =', repr(pg.inner_text('#bds-aide-tel')))
     pg.wait_for_timeout(3000)
     pg.click('button.bds-b'); pg.wait_for_timeout(300)
     print('   pendant l\'envoi : bouton =', pg.inner_text('button.bds-b'), '| accusé déjà affiché =', pg.locator('.bds-ok').count())
