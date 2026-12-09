@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.2';
+const VERSION = 'v2.3';
 const TZ = 'Europe/Paris';
 
 const T = {

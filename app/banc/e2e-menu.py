@@ -49,9 +49,9 @@ with sync_playwright() as p:
     for nom, vp in [('ordi', {'width':1180,'height':820}), ('mobile', {'width':390,'height':844})]:
         pg.set_viewport_size(vp); t0 = time.time()
         pg.goto('http://127.0.0.1:8090/app/test/le-midi-essai.html'); pg.wait_for_selector('.bds-mj', timeout=10000); res['le midi '+nom+' (s)'] = round(time.time()-t0, 2)
-        res['le midi date '+nom] = pg.inner_text('.bds-mj .date') + ' | ' + pg.inner_text('.bds-mj .maj')
+        res['le midi date '+nom] = pg.inner_text('.bds-mj .date')
         res['le midi damiers'] = pg.locator('#menu-du-jour .damier').count()
-        res['le midi croque'] = pg.locator('.bds-mj >> text=Croque du Bistrot').count()
+        res['le midi : carte absente'] = pg.locator('.bds-mj >> text=Croque du Bistrot').count() == 0 and pg.locator('.bds-mj >> text=20').count() == 0; res['le midi : « ou » absents'] = pg.locator('.bds-mj >> text=/^ou$/').count() == 0; res['le midi : lignes'] = pg.locator('.bds-mj .row').count()
         pg.locator('#menu-du-jour').screenshot(path='lemidi-'+nom+'.png')
     b.close()
 srv.kill()
