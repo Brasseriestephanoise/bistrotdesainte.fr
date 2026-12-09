@@ -330,3 +330,13 @@ h1{letter-spacing:-.03em;line-height:1}
 .burger{padding:.5em .7em;line-height:0}
 .burger svg{display:block}
 .burger[aria-expanded="true"]{background:var(--vert);color:var(--creme,#FCF8E4)}
+
+/* Diaporamas dans les cadres du site (mise à jour des photos du 09/12/2026) */
+.arche>.diapo,.arche .diapo .d-slide{height:100%}
+.arche .diapo .d-slide picture{display:block;height:100%}
+.bloc>.diapo{position:absolute;inset:0}
+.bloc>.diapo .d-slide{position:absolute;inset:0}
+.bloc .d-points{top:14px;bottom:auto}
+.arche-f .diapo picture,figure .diapo picture{display:block}
+.arche{isolation:isolate}
+.arche .diapo,.arche .diapo .d-slide,.arche .diapo img{border-radius:inherit}
