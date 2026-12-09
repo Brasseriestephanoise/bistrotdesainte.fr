@@ -18,7 +18,7 @@ header { position: sticky; top: 0; z-index: 5; background: var(--vert); color: v
 .hb { background: var(--vert2); color: var(--creme); padding: 0 14px; min-height: 44px; }
 .hb.principal { background: var(--creme); color: var(--vert); font-weight: 700; }
 .nav { display: flex; align-items: center; gap: 6px; }
-.nav .date { min-width: 200px; text-align: center; font-weight: 700; text-transform: capitalize; }
+.nav .date { min-width: 200px; text-align: center; font-weight: 700; }
 
 .bandeau { padding: 10px 14px; background: #fde9c8; color: #6a3d00; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .bandeau button { background: #6a3d00; color: #fff; padding: 6px 12px; }

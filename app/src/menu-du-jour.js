@@ -27,14 +27,16 @@
   }
   function jourLong(d) {
     var p = String(d).split('-');
-    return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    var t = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    return t.charAt(0).toUpperCase() + t.slice(1);   // « Mercredi 9 décembre » : mois en minuscules
   }
 
   // Styles propres au bloc (préfixe bds-mj), couleurs reprises des variables du site.
   if (!document.getElementById('bds-mj-css')) {
     document.head.appendChild(el('style', { id: 'bds-mj-css', text:
       '.bds-mj{text-align:center}' +
-      '.bds-mj .date{text-transform:capitalize;margin:.2em 0 1em;color:var(--or,#9a7a2e)}' +
+      '.bds-mj .date{margin:.2em 0 0;color:#A2762A}' +
+      '.bds-mj .maj{margin:0 0 1em;color:#6b6b6b;font-size:.8em}' +
       '.bds-mj .prix{display:flex;flex-wrap:wrap;justify-content:center;gap:.4em 1.6em;margin:0 0 1.2em;font-size:.95em}' +
       '.bds-mj .prix b{color:var(--vert,#105E35)}' +
       '.bds-mj h4{margin:1.2em 0 .4em;letter-spacing:.06em;color:var(--vert,#105E35);font-weight:700}' +
@@ -66,6 +68,8 @@
     if (m) {
       milieu.appendChild(el('h3', { text: 'Formule du jour' }));
       milieu.appendChild(el('p', { class: 'date', text: jourLong(r.d) }));
+      // Heure de la dernière publication ou republication (heure de Paris, donnée par le serveur), seulement sur le site
+      milieu.appendChild(el('p', { class: 'maj', text: r.maj ? 'Mis à jour à ' + r.maj : '' }));
       milieu.appendChild(el('div', { class: 'prix' },
         p.complete ? el('span', null, 'Entrée + plat + dessert : ', el('b', { text: euros(p.complete) })) : null,
         p.deux ? el('span', null, 'Entrée + plat ou plat + dessert : ', el('b', { text: euros(p.deux) })) : null,

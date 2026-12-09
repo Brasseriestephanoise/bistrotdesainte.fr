@@ -250,6 +250,9 @@ ok(call('menuPublic', {}).r.m === null, 'jamais un vieux menu : repli 3 jours pl
 G.regler(null);
 ok(call('menuHistorique', {}, J).r.length === 2, 'historique');
 ok(call('jour', { d: today }, J).r.mj.pub === 1, 'v2.1 : écran du jour suit la publication');
+const mp = call('menuPublic', {}).r;
+ok(/^\d{2}h\d{2}$/.test(mp.maj) && mp.maj === sheets.Menus.rows.find(l => l[0] === today)[7].slice(11, 16).replace(':', 'h'), 'v2.2 : « Mis à jour à HHhMM » = heure de la dernière publication');
+ok(/Subject: =\?UTF-8\?B\?/.test(stats.mails[stats.mails.length - 1]) && /– [A-Z]\S+ \d+ [a-zéû]+ \d{4}/.test(Buffer.from(stats.mails[stats.mails.length - 1].match(/^Subject: =\?UTF-8\?B\?(.*)\?=/m)[1], 'base64').toString()), 'v2.2 : objet « Menu du jour – Mercredi 9 décembre 2026 »');
 ok(call('reglage', { k: 'prix_fromage', v: '3,5' }, null, S2).ok && call('menuPublic', {}).r.fro.inc === 'Fromage ET dessert ? +3,5€ seulement', 'v2.1 : incitation suit le prix du fromage');
 call('reglage', { k: 'prix_fromage', v: '3' }, null, S2);
 ok(call('dicoAjouter', { mot: 'Papytaine' }, J).ok && call('menuLire', { d: today }, J).r.dico.indexOf('papytaine') >= 0 && !call('dicoAjouter', { mot: 'deux mots' }, J).ok, 'dictionnaire');

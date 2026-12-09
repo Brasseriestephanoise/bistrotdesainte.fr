@@ -38,7 +38,8 @@
   }
   function jourLong(ymd) {
     var p = ymd.split('-').map(Number);
-    return new Date(Date.UTC(p[0], p[1] - 1, p[2])).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    var t = new Date(Date.UTC(p[0], p[1] - 1, p[2])).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    return t.charAt(0).toUpperCase() + t.slice(1);   // « Mercredi 9 décembre 2026 » : mois en minuscules
   }
   /** « Sélection de 3 fromages du jour » (le titre suit le nombre réglé). */
   function titreFromages(nb) { return nb > 1 ? 'Sélection de ' + nb + ' fromages du jour' : 'Fromage du jour'; }

@@ -54,6 +54,8 @@
   function versDate(s) { var p = s.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
   function decaler(s, n) { var d = versDate(s); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function libDate(s) { return versDate(s).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); }
+  /** Première lettre en majuscule seulement (« Mercredi 9 décembre ») : le mois reste en minuscules. */
+  function maj1(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
   function libCourt(s) { return versDate(s).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
   function jourSemaine(s) { var j = versDate(s).getUTCDay(); return j === 0 ? 7 : j; }
   function aujourdhui() { return (S.jour && S.jour.auj) || ymd(new Date()); }
@@ -308,7 +310,7 @@
     entete('', [
       el('div', { class: 'nav' },
         el('button', { class: 'hb', 'aria-label': 'Jour précédent', text: '◀', onclick: function () { aller('#/jour/' + decaler(date, -1)); } }),
-        el('div', { class: 'date', text: (date === auj ? 'Aujourd\'hui · ' : '') + libDate(date) }),
+        el('div', { class: 'date', text: date === auj ? 'Aujourd\'hui · ' + maj1(libDate(date)) : maj1(libDate(date)) }),
         el('button', { class: 'hb', 'aria-label': 'Jour suivant', text: '▶', onclick: function () { aller('#/jour/' + decaler(date, 1)); } }),
         date !== auj ? el('button', { class: 'hb', text: 'Aujourd\'hui', onclick: function () { aller('#/jour/' + auj); } }) : null),
       el('button', { class: 'hb', text: '🔍', 'aria-label': 'Rechercher', onclick: ouvrirRecherche }),
@@ -552,7 +554,7 @@
         if (!liste.length) { res.appendChild(el('div', { class: 'vide', text: 'Aucune réservation dans les 60 prochains jours.' })); return; }
         liste.forEach(function (r) {
           res.appendChild(el('div', { class: 'carte s-' + r.s, onclick: function () { m.fermer(); aller('#/jour/' + r.d); } },
-            el('div', null, el('div', { style: 'font-weight:700;text-transform:capitalize', text: libCourt(r.d) }), el('div', { text: r.h })),
+            el('div', null, el('div', { style: 'font-weight:700', text: maj1(libCourt(r.d)) }), el('div', { text: r.h })),
             el('div', null, el('div', { class: 'c-l1' }, el('span', { class: 'c-nom', text: r.n }), el('span', { class: 'c-couv', text: r.c + ' p.' })),
               el('div', { class: 'c-badges' }, el('span', { class: 'badge st', text: LIB.s[r.s] }), r.t ? el('span', { class: 'badge', text: r.t }) : null))));
         });
@@ -816,7 +818,7 @@
       el('button', { class: 'hb', text: '← Réservations', onclick: function () { aller('#/'); } }),
       el('div', { class: 'nav' },
         el('button', { class: 'hb', 'aria-label': 'Jour précédent', text: '◀', onclick: function () { aller('#/menu/' + decaler(d, -1)); } }),
-        el('div', { class: 'date', text: (d === auj ? 'Aujourd\'hui · ' : d === decaler(auj, 1) ? 'Demain · ' : '') + libDate(d) }),
+        el('div', { class: 'date', text: d === auj ? 'Aujourd\'hui · ' + maj1(libDate(d)) : d === decaler(auj, 1) ? 'Demain · ' + maj1(libDate(d)) : maj1(libDate(d)) }),
         el('button', { class: 'hb', 'aria-label': 'Jour suivant', text: '▶', onclick: function () { aller('#/menu/' + decaler(d, 1)); } })),
       el('button', { class: 'hb', text: 'Historique', onclick: ouvrirHistorique })
     ]);
@@ -1064,7 +1066,7 @@
       liste.forEach(function (h) {
         var resume = RUB.map(function (R) { return (h.m[R[0]] || []).map(function (x) { return x.n; }).join(' / '); }).filter(Boolean).join(' · ');
         zone.appendChild(el('div', { class: 'ligne' },
-          el('div', null, el('b', { style: 'text-transform:capitalize', text: libCourt(h.d) }), h.nb > 1 ? ' (corrigé)' : '', el('div', { class: 'aide', text: resume })),
+          el('div', null, el('b', { text: maj1(libCourt(h.d)) }), h.nb > 1 ? ' (corrigé)' : '', el('div', { class: 'aide', text: resume })),
           el('button', { class: 'act', text: 'Reprendre', onclick: function () {
             confirmer('Reprendre ce menu ?', ['Le menu du ' + libDate(h.d) + ' remplace ce qui est saisi pour le ' + libDate(MS.d) + '. Rien n\'est publié tant que vous n\'appuyez pas sur « Publier ».'], 'Reprendre')
               .then(function (ok) { if (!ok) return; MS.m = copieMenu({ e: h.m.e, p: h.m.p, s: h.m.s, fr: h.m.fr || [] }); menuModifie(); m.fermer(); rendreMenu(); });

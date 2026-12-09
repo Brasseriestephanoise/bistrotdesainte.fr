@@ -18,7 +18,10 @@ sed "s|^  var API = '[^']*', ENV = '[^']*';|  var API = '$API', ENV = '$ENV';|" 
 [ "$ENV" = test ] && cp src/contact-essai.html test/contact-essai.html
 # Page d'essai « Le midi » (TEST seulement) : copie de la vraie page du site, sans la modifier, avec le script du menu branché sur TEST.
 if [ "$ENV" = test ]; then
-  sed -e 's|<div class="slot" id="menu-du-jour" aria-live="polite">|&<script src="/app/test/menu-du-jour.js" defer></script>|' \
+  # Depuis le bloc S14 (09/12), la vraie page charge /app/menu-du-jour.js : on le remplace par la copie TEST ; sinon on l'ajoute.
+  if grep -q 'src="/app/menu-du-jour.js"' ../le-midi/index.html; then ACCROCHE='s|src="/app/menu-du-jour.js"|src="/app/test/menu-du-jour.js"|'
+  else ACCROCHE='s|<div class="slot" id="menu-du-jour" aria-live="polite">|&<script src="/app/test/menu-du-jour.js" defer></script>|'; fi
+  sed -e "$ACCROCHE" \
       -e 's|<link rel="canonical"[^>]*>|<meta name="robots" content="noindex, nofollow">|' \
       -e 's|<title>|<title>[ESSAI TEST] |' ../le-midi/index.html > test/le-midi-essai.html
   grep -q 'app/test/menu-du-jour.js' test/le-midi-essai.html || { echo "page d'essai Le midi : emplacement introuvable"; exit 1; }

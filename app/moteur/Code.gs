@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.1';
+const VERSION = 'v2.2';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -362,12 +362,14 @@ function actMenuPublic_() {
   if (c) return JSON.parse(c);
   const g = reglages_();
   const ligne = ligneMenu_(auj);
-  let m = null;
+  let m = null, maj = '';
   if (ligne) {
     const r = lireLigne_(onglet_(T.MENUS), ligne);
     if (r.publie) { try { m = JSON.parse(r.publie); } catch (e) { m = null; } }
+    // « Mis à jour à 11h42 » : heure de la dernière publication ou republication (heure de Paris)
+    if (m && /\d{2}:\d{2}/.test(r.publie_le)) maj = String(r.publie_le).match(/(\d{2}):(\d{2})/).slice(1).join('h');
   }
-  const res = { d: auj, m: m, prix: prixMenu_(g), fro: fromagesInfo_(g), carte: carteDuJour_(auj), repli: g.menu_texte_repli };
+  const res = { d: auj, m: m, maj: maj, prix: prixMenu_(g), fro: fromagesInfo_(g), carte: carteDuJour_(auj), repli: g.menu_texte_repli };
   cache.put(cle, JSON.stringify(res), 3600);
   return res;
 }
@@ -457,7 +459,8 @@ function actMenuPublier_(p, ctx) {
   const dest = g.dest_menu || g.dest_autre;
   if (!dest) { res.avertissement = 'Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'; return res; }
   try {
-    const titre = 'Menu du jour – ' + jourLong_(d) + (res.corrige ? ' (corrigé)' : '');
+    const jl = jourLong_(d);
+    const titre = 'Menu du jour – ' + jl.charAt(0).toUpperCase() + jl.slice(1) + (res.corrige ? ' (corrigé)' : '');
     envoyerMail_(dest, titre, 'Bonjour,\n\nVoici le menu du jour du ' + jourLong_(d) + (res.corrige ? ', corrigé' : '') + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jourLong_(d) + '.') + '\n\nLe module de réservation',
       false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
     res.mail = true;
