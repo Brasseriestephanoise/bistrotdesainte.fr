@@ -1,6 +1,6 @@
 /**
  * Module de réservation – Le Bistrot de Sainté · MOTEUR (API de données)
- * Version v2.0 – v1.4 + Menu du jour (bloc 6) : saisie sur la tablette, la carte à l'année, publication sur le site et PDF par mail.
+ * Version v1.4 – v1.3 + nom d'expéditeur propre aux mails du formulaire de contact (« Formulaire du site – Bistrot de Sainté »).
  * Aucune adresse e-mail du bistrot dans ce fichier public : l'adresse d'envoi est un réglage (onglet Reglages).
  *
  * Script lié à son classeur (TEST ou PROD), créé et publié par le « Déployeur Réservations Bistrot ».
@@ -13,13 +13,12 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.0';
+const VERSION = 'v1.5';
 const TZ = 'Europe/Paris';
 
 const T = {
   RESA: 'Reservations', JOURS: 'Jours', APPAREILS: 'Appareils', ADMINS: 'Patrons', SESSIONS: 'Sessions',
-  REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements', MESSAGES: 'Messages',
-  MENUS: 'Menus', PLATS: 'Plats', DICO: 'Dico', CARTE: 'Carte'
+  REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements', MESSAGES: 'Messages'
 };
 const COLS = {
   Reservations: ['id', 'date', 'service', 'heure', 'nom', 'telephone', 'tel_chiffres', 'email', 'couverts', 'zone', 'venue',
@@ -32,11 +31,7 @@ const COLS = {
   Reglages: ['cle', 'valeur', 'description'],
   Journal: ['horodatage', 'qui', 'action', 'id', 'detail'],
   Effacements: ['id', 'cible', 'ids_resa', 'demande_le', 'execution_prevue', 'demande_par', 'statut', 'fait_le'],
-  Messages: ['recu_le', 'sujet', 'nom', 'email', 'telephone', 'longueur', 'piece_jointe', 'empreinte', 'statut'],
-  Menus: ['date', 'statut', 'version', 'brouillon', 'publie', 'maj_le', 'maj_par', 'publie_le', 'publie_par', 'nb_publications'],
-  Plats: ['cle', 'rubrique', 'nom', 'description', 'veggie', 'nb', 'dernier'],
-  Dico: ['mot', 'ajoute_le', 'ajoute_par'],
-  Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par']
+  Messages: ['recu_le', 'sujet', 'nom', 'email', 'telephone', 'longueur', 'piece_jointe', 'empreinte', 'statut']
 };
 
 /** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
@@ -75,21 +70,8 @@ const REGLAGES = {
   dest_recrutement: ['', 'email', 'Contact : adresse pour « Candidature » (vide = adresse contact)'],
   dest_presse: ['', 'email', 'Contact : adresse pour « Presse / partenariat » (vide = adresse contact)'],
   contact_max_heure: ['20', 'entier', 'Contact : messages max par heure (au-delà : refus + alerte)'],
-  contact_conservation_jours: ['30', 'entier', 'Contact : jours de conservation de la trace des messages (le texte n\'est jamais gardé)'],
-  // Menu du jour (bloc 6)
-  prix_formule_complete: ['20', 'prix', 'Menu : entrée + plat + dessert (€)'],
-  prix_formule_deux: ['17', 'prix', 'Menu : entrée + plat ou plat + dessert (€)'],
-  prix_plat_du_jour: ['14', 'prix', 'Menu : plat du jour (€)'],
-  prix_fromage: ['3', 'prix', 'Menu : supplément fromage (€)'],
-  ligne_fromage: ['sec ou faisselle', 'texte', 'Menu : ligne sous « fromage » (vide = pas de fromage proposé)'],
-  menu_jours: ['1,2,3,4,5,6', 'jours', 'Menu : jours de menu du midi (1 = lundi … 7 = dimanche)'],
-  menu_max_choix: ['5', 'entier', 'Menu : nombre maximum de choix par rubrique'],
-  menu_texte_repli: ['Menu du jour à découvrir sur place, du lundi au samedi midi', 'texte', 'Menu : texte affiché sur le site quand aucun menu n\'est publié pour le jour même'],
-  dest_menu: ['', 'email', 'Menu : adresse qui reçoit le PDF à imprimer (la boîte du bistrot)'],
-  nom_menu: ['Menu du jour – Bistrot de Sainté', 'texte', 'Menu : nom affiché des mails du menu']
+  contact_conservation_jours: ['30', 'entier', 'Contact : jours de conservation de la trace des messages (le texte n\'est jamais gardé)']
 };
-
-const RUBRIQUES = { e: 'entrée', p: 'plat', s: 'dessert' };
 
 const SUJETS = {
   groupe: 'Réservation de groupe', privatisation: 'Privatisation', evenements: 'Proposer une expo ou un concert',
@@ -157,15 +139,6 @@ function ACTIONS_() {
     connexion: ['public', actConnexion_],
     contactEtat: ['public', actContactEtat_],
     contact: ['public', actContact_],
-    menuPublic: ['public', actMenuPublic_],
-    menuLire: ['equipe', actMenuLire_],
-    menuEnregistrer: ['equipe', actMenuEnregistrer_],
-    menuPublier: ['equipe', actMenuPublier_],
-    menuHistorique: ['equipe', actMenuHistorique_],
-    carteRupture: ['equipe', actCarteRupture_],
-    dicoAjouter: ['equipe', actDicoAjouter_],
-    carteListe: ['patron', actCarteListe_],
-    carteEnregistrer: ['patron', actCarteEnregistrer_],
     jour: ['equipe', actJour_],
     fiche: ['equipe', actFiche_],
     enregistrer: ['equipe', actEnregistrer_],
@@ -283,6 +256,14 @@ function contactPret_() {
 }
 
 /** Message du formulaire public : contrôles anti-robot, envoi par mail à l'adresse du sujet, « répondre à » = le visiteur. */
+/** Téléphone du formulaire (v1.5) : français avec ou sans espaces/points, ou international (+…) ; au moins 10 chiffres. */
+function telValide_(t) {
+  const s = String(t || '').trim();
+  if (!/^\+?[0-9][0-9 .()\-]*$/.test(s)) return false;
+  const n = s.replace(/\D/g, '').length;
+  return n >= 10 && n <= 15;
+}
+
 function actContact_(p) {
   if (!contactPret_()) throw err_('Le formulaire n\'est pas disponible pour le moment. Appelez-nous.');
   limitePublique_('contact', p);
@@ -295,7 +276,7 @@ function actContact_(p) {
   const message = texteLong_(p.message, 4000);
   if (!nom) throw err_('Indiquez votre nom.');
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(email)) throw err_('Adresse e-mail invalide.');
-  if (tel && !/^[0-9+().\s-]{6,25}$/.test(tel)) throw err_('Téléphone invalide.');
+  if (!telValide_(tel)) throw err_(tel ? 'Numéro de téléphone invalide (au moins 10 chiffres).' : 'Indiquez votre numéro de téléphone.');
   if (message.length < 5) throw err_('Écrivez votre message.');
   const pj = sujet === 'recrutement' ? pieceJointe_(p.pj) : null;
   const g = reglages_();
@@ -338,292 +319,6 @@ function pieceJointe_(pj) {
   if (octets.length > 2 * 1024 * 1024) throw err_('Pièce jointe trop lourde (2 Mo maximum).');
   if (!(octets[0] === 0x25 && octets[1] === 0x50 && octets[2] === 0x44 && octets[3] === 0x46)) throw err_('Seuls les fichiers PDF sont acceptés.');
   return { nom: /\.pdf$/i.test(nom) ? nom : nom + '.pdf', b64: Utilities.base64Encode(octets) };
-}
-
-/* =============================== Menu du jour (bloc 6) =============================== */
-
-/** Page « Le midi » du site : le menu publié pour aujourd'hui seulement (jamais un vieux menu), sinon le texte de repli. */
-function actMenuPublic_() {
-  const auj = aujourdhui_();
-  const cle = 'menupub:' + auj + ':' + (prop_('MENU_PUB_V') || '0');
-  const cache = CacheService.getScriptCache();
-  const c = cache.get(cle);
-  if (c) return JSON.parse(c);
-  const g = reglages_();
-  const ligne = ligneMenu_(auj);
-  let m = null;
-  if (ligne) {
-    const r = lireLigne_(onglet_(T.MENUS), ligne);
-    if (r.publie) { try { m = JSON.parse(r.publie); } catch (e) { m = null; } }
-  }
-  const res = { d: auj, m: m, prix: prixMenu_(g), fromage: g.ligne_fromage, carte: carteDuJour_(auj), repli: g.menu_texte_repli };
-  cache.put(cle, JSON.stringify(res), 3600);
-  return res;
-}
-
-/** Écran Menu du jour : le menu de la date (ou celui du dernier jour publié, pré-rempli), la carte, les prix, les suggestions. Un seul appel. */
-function actMenuLire_(p) {
-  const d = dateValide_(p.d || aujourdhui_());
-  const g = reglages_();
-  const res = { d: d, carte: [],
-    prix: prixMenu_(g), fromage: g.ligne_fromage, max: Math.max(1, Math.min(8, Number(g.menu_max_choix) || 5)), jours: g.menu_jours,
-    plats: platsConnus_(), dico: dicoMots_() };
-  const ligne = ligneMenu_(d);
-  if (ligne) {
-    const r = lireLigne_(onglet_(T.MENUS), ligne);
-    res.menu = { statut: r.statut, v: Number(r.version) || 0, m: JSON.parse(r.brouillon || r.publie || '{}'), publie: r.publie ? 1 : 0,
-      publie_le: r.publie_le, publie_par: r.publie_par, maj_le: r.maj_le, maj_par: r.maj_par };
-  } else {
-    const dernier = prop_('MENU_DERNIER');
-    if (dernier && dernier !== d) {
-      const l2 = ligneMenu_(dernier);
-      if (l2) { const r2 = lireLigne_(onglet_(T.MENUS), l2); res.pre = { date: dernier, m: JSON.parse(r2.publie || r2.brouillon || '{}') }; }
-    }
-  }
-  // Seuls les plats « actifs » de la carte vont à l'écran
-  res.carte = carteListe_().filter(function (c) { return c.actif === 'oui'; })
-    .map(function (c) { return { i: c.id, n: c.nom, d: c.description, p: c.prix, r: c.rupture === aujourdhui_() ? 1 : 0 }; });
-  return res;
-}
-
-/** Brouillon : gardé tant qu'il n'est pas publié (le menu déjà publié sur le site ne change pas). */
-function actMenuEnregistrer_(p, ctx) {
-  const d = dateValide_(p.d);
-  const m = nettoyerMenu_(p.m);
-  return verrou_(function () {
-    const sh = onglet_(T.MENUS);
-    const ligne = ligneMenu_(d);
-    const now = maintenant_();
-    if (ligne) {
-      const r = lireLigne_(sh, ligne);
-      ecrireCellules_(sh, ligne, COLS.Menus, { brouillon: JSON.stringify(m), version: String((Number(r.version) || 0) + 1),
-        statut: r.publie ? 'modifie' : 'brouillon', maj_le: now, maj_par: ctx.qui });
-      return { v: (Number(r.version) || 0) + 1, statut: r.publie ? 'modifie' : 'brouillon' };
-    }
-    ajouterLigne_(T.MENUS, { date: d, statut: 'brouillon', version: '1', brouillon: JSON.stringify(m), publie: '', maj_le: now, maj_par: ctx.qui,
-      publie_le: '', publie_par: '', nb_publications: '0' });
-    return { v: 1, statut: 'brouillon' };
-  });
-}
-
-/**
- * Publier : met le menu sur la page « Le midi » (pour sa date) et envoie le PDF à la boîte du bistrot.
- * Le PDF est fabriqué sur l'appareil (même mise en page) ; le serveur vérifie qu'il s'agit bien d'un PDF.
- */
-function actMenuPublier_(p, ctx) {
-  if (p.confirme !== true) throw err_('Confirmation manquante.');
-  const d = dateValide_(p.d);
-  const m = nettoyerMenu_(p.m);
-  if (!m.e.length && !m.p.length && !m.s.length) throw err_('Le menu est vide.');
-  const pdf = pdfMenu_(p.pdf);
-  const g = reglages_();
-  const res = verrou_(function () {
-    const sh = onglet_(T.MENUS);
-    let ligne = ligneMenu_(d);
-    const now = maintenant_();
-    let deja = 0, version = 1;
-    if (ligne) {
-      const r = lireLigne_(sh, ligne);
-      deja = Number(r.nb_publications) || 0;
-      version = (Number(r.version) || 0) + 1;
-      ecrireCellules_(sh, ligne, COLS.Menus, { statut: 'publie', version: String(version), brouillon: JSON.stringify(m), publie: JSON.stringify(m),
-        maj_le: now, maj_par: ctx.qui, publie_le: now, publie_par: ctx.qui, nb_publications: String(deja + 1) });
-    } else {
-      ajouterLigne_(T.MENUS, { date: d, statut: 'publie', version: '1', brouillon: JSON.stringify(m), publie: JSON.stringify(m), maj_le: now, maj_par: ctx.qui,
-        publie_le: now, publie_par: ctx.qui, nb_publications: '1' });
-    }
-    if (!deja) compterPlats_(m, d);
-    if (!prop_('MENU_DERNIER') || d >= prop_('MENU_DERNIER')) propSet_('MENU_DERNIER', d);
-    majMenuPublic_();
-    journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m));
-    return { corrige: deja > 0, publie_le: now, v: version };
-  });
-  // Envoi du PDF pour l'impression (après l'enregistrement : le site est à jour même si le mail échoue).
-  res.mail = false;
-  if (!g.dest_menu) { res.avertissement = 'Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'; return res; }
-  try {
-    const titre = 'Menu du jour – ' + jourLong_(d) + (res.corrige ? ' (corrigé)' : '');
-    envoyerMail_(g.dest_menu, titre, 'Bonjour,\n\nVoici le menu du jour du ' + jourLong_(d) + (res.corrige ? ', corrigé' : '') + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jourLong_(d) + '.') + '\n\nLe module de réservation',
-      false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
-    res.mail = true;
-  } catch (e) {
-    console.error(e);
-    res.avertissement = 'Le menu est en ligne, mais le PDF n\'a pas pu être envoyé par mail. Réessayez « Publier » dans un moment.';
-  }
-  return res;
-}
-
-function actMenuHistorique_() {
-  const sh = onglet_(T.MENUS);
-  const n = sh.getLastRow();
-  if (n < 2) return [];
-  const debut = Math.max(2, n - 119);
-  return sh.getRange(debut, 1, n - debut + 1, COLS.Menus.length).getDisplayValues().map(function (l) {
-    const o = {}; COLS.Menus.forEach(function (c, i) { o[c] = lireCellule_(l[i]); }); return o;
-  }).filter(function (r) { return r.publie; })
-    .sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 60)
-    .map(function (r) { const m = JSON.parse(r.publie); return { d: r.date, m: m, le: r.publie_le, par: r.publie_par, nb: Number(r.nb_publications) || 1 }; });
-}
-
-/** « Pas aujourd'hui » sur un plat de la carte (rupture) : l'équipe peut le cocher le jour même. */
-function actCarteRupture_(p, ctx) {
-  const id = String(p.i || '');
-  return verrou_(function () {
-    const c = carteListe_().filter(function (x) { return x.id === id; })[0];
-    if (!c) throw err_('Plat introuvable.');
-    const valeur = p.r ? aujourdhui_() : '';
-    ecrireCellules_(onglet_(T.CARTE), c._ligne, COLS.Carte, { rupture: valeur, maj_le: maintenant_(), maj_par: ctx.qui });
-    CacheService.getScriptCache().remove('carte');
-    majMenuPublic_();
-    journal_(ctx.qui, p.r ? 'carte_rupture' : 'carte_dispo', id, c.nom);
-    return { i: id, r: p.r ? 1 : 0 };
-  });
-}
-
-/** Mot validé pour l'orthographe (nom propre, plat maison) : n'est plus signalé ensuite. */
-function actDicoAjouter_(p, ctx) {
-  const mot = texte_(p.mot, 40);
-  if (!mot || /\s/.test(mot)) throw err_('Un seul mot à la fois.');
-  return verrou_(function () {
-    if (dicoMots_().indexOf(mot.toLowerCase()) < 0) {
-      ajouterLigne_(T.DICO, { mot: mot.toLowerCase(), ajoute_le: maintenant_(), ajoute_par: ctx.qui });
-      CacheService.getScriptCache().remove('dico');
-      journal_(ctx.qui, 'dico_ajout', '', mot);
-    }
-    return { mot: mot.toLowerCase() };
-  });
-}
-
-function actCarteListe_() {
-  return carteListe_().map(function (c) { return { i: c.id, o: Number(c.ordre) || 0, n: c.nom, d: c.description, p: c.prix, a: c.actif === 'oui', r: c.rupture }; });
-}
-
-/** Un plat de la carte (création ou modification) ; « retirer » = actif « non » (réversible, rien n'est effacé). */
-function actCarteEnregistrer_(p, ctx) {
-  const nom = texte_(p.n, 80);
-  if (!nom) throw err_('Le nom du plat est obligatoire.');
-  const item = { nom: nom, description: texte_(p.d, 160), prix: texte_(p.p, 20), actif: p.a === false ? 'non' : 'oui', ordre: String(Number(p.o) || 0) };
-  return verrou_(function () {
-    const liste = carteListe_();
-    const now = maintenant_();
-    let id = String(p.i || '');
-    const exist = id ? liste.filter(function (x) { return x.id === id; })[0] : null;
-    if (id && !exist) throw err_('Plat introuvable.');
-    if (exist) ecrireCellules_(onglet_(T.CARTE), exist._ligne, COLS.Carte, Object.assign(item, { maj_le: now, maj_par: ctx.qui }));
-    else {
-      id = 'C' + Utilities.getUuid().slice(0, 8).toUpperCase();
-      if (!p.o) item.ordre = String(liste.length + 1);
-      ajouterLigne_(T.CARTE, Object.assign({ id: id, rupture: '', maj_le: now, maj_par: ctx.qui }, item));
-    }
-    CacheService.getScriptCache().remove('carte');
-    majMenuPublic_();
-    journal_(ctx.qui, exist ? 'carte_modif' : 'carte_ajout', id, nom + ' · ' + item.prix + ' · ' + (item.actif === 'oui' ? 'à la carte' : 'retiré'));
-    return { i: id };
-  });
-}
-
-/* ----- outils du menu ----- */
-
-function nettoyerMenu_(m) {
-  m = (m && typeof m === 'object') ? m : {};
-  const max = Math.max(1, Math.min(8, entierReglage_('menu_max_choix') || 5));
-  function liste(a, veggie) {
-    return (Array.isArray(a) ? a : []).map(function (it) {
-      const o = { n: texte_(it && it.n, 70), d: texte_(it && it.d, 180) };
-      if (veggie && it && it.v) o.v = 1;
-      return o;
-    }).filter(function (o) { return o.n; }).slice(0, max);
-  }
-  const out = { e: liste(m.e), p: liste(m.p, true), s: liste(m.s) };
-  out.f = m.f ? 1 : 0;
-  return out;
-}
-
-function pdfMenu_(b64) {
-  if (!b64) throw err_('PDF du menu manquant.');
-  let o;
-  try { o = Utilities.base64Decode(String(b64)); } catch (e) { throw err_('PDF illisible.'); }
-  if (o.length > 4 * 1024 * 1024) throw err_('PDF trop lourd.');
-  if (!(o[0] === 0x25 && o[1] === 0x50 && o[2] === 0x44 && o[3] === 0x46)) throw err_('Ce fichier n\'est pas un PDF.');
-  return Utilities.base64Encode(o);
-}
-
-function ligneMenu_(d) {
-  const sh = onglet_(T.MENUS);
-  const n = sh.getLastRow();
-  if (n < 2) return 0;
-  const f = sh.getRange(2, 1, n - 1, 1).createTextFinder(d).matchEntireCell(true).findNext();
-  return f ? f.getRow() : 0;
-}
-
-function prixMenu_(g) {
-  return { complete: g.prix_formule_complete, deux: g.prix_formule_deux, plat: g.prix_plat_du_jour, fromage: g.prix_fromage };
-}
-
-function carteListe_() {
-  const cache = CacheService.getScriptCache();
-  const c = cache.get('carte');
-  if (c) return JSON.parse(c);
-  const l = lireTout_(T.CARTE).sort(function (a, b) { return (Number(a.ordre) || 0) - (Number(b.ordre) || 0); });
-  cache.put('carte', JSON.stringify(l), 3600);
-  return l;
-}
-
-function carteDuJour_(d) {
-  return carteListe_().filter(function (c) { return c.actif === 'oui' && c.rupture !== d; })
-    .map(function (c) { return { n: c.nom, d: c.description, p: c.prix }; });
-}
-
-function platsConnus_() {
-  const cache = CacheService.getScriptCache();
-  const c = cache.get('plats');
-  if (c) return JSON.parse(c);
-  const l = lireTout_(T.PLATS).sort(function (a, b) { return (Number(b.nb) || 0) - (Number(a.nb) || 0) || b.dernier.localeCompare(a.dernier); })
-    .slice(0, 400).map(function (x) { const o = { r: x.rubrique, n: x.nom, d: x.description }; if (x.veggie === 'oui') o.v = 1; return o; });
-  cache.put('plats', JSON.stringify(l), 3600);
-  return l;
-}
-
-function compterPlats_(m, d) {
-  const sh = onglet_(T.PLATS);
-  const tous = lireTout_(T.PLATS);
-  const index = {};
-  tous.forEach(function (x) { index[x.cle] = x; });
-  ['e', 'p', 's'].forEach(function (r) {
-    m[r].forEach(function (it) {
-      const cle = r + '|' + normaliser_(it.n);
-      const x = index[cle];
-      if (x) ecrireCellules_(sh, x._ligne, COLS.Plats, { nb: String((Number(x.nb) || 0) + 1), dernier: d, description: it.d || x.description, veggie: it.v ? 'oui' : x.veggie });
-      else ajouterLigne_(T.PLATS, { cle: cle, rubrique: r, nom: it.n, description: it.d, veggie: it.v ? 'oui' : '', nb: '1', dernier: d });
-    });
-  });
-  CacheService.getScriptCache().remove('plats');
-}
-
-function dicoMots_() {
-  const cache = CacheService.getScriptCache();
-  const c = cache.get('dico');
-  if (c) return JSON.parse(c);
-  const l = lireTout_(T.DICO).map(function (x) { return x.mot; });
-  cache.put('dico', JSON.stringify(l), 3600);
-  return l;
-}
-
-function normaliser_(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim(); }
-
-/** Nouvelle version du menu public : le cache de la page « Le midi » est renouvelé (compteur, pas l'heure, pour ne jamais retomber sur la même clé). */
-function majMenuPublic_() { propSet_('MENU_PUB_V', String((Number(prop_('MENU_PUB_V')) || 0) + 1)); }
-
-function resumeMenu_(m) {
-  return ['e', 'p', 's'].map(function (r) { return m[r].map(function (x) { return x.n; }).join(' / '); }).join(' | ');
-}
-
-function jourLong_(d) {
-  const j = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-  const mo = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-  const p = d.split('-').map(Number);
-  const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
-  return j[dt.getUTCDay()] + ' ' + p[2] + ' ' + mo[p[1] - 1] + ' ' + p[0];
 }
 
 /* =============================== Actions : équipe =============================== */
@@ -832,7 +527,6 @@ function actReglage_(p, ctx) {
     else ajouterLigne_(T.REGLAGES, { cle: k, valeur: v, description: REGLAGES[k][2] });
     CacheService.getScriptCache().remove('reglages');
     propSet_('REGLAGES_V', String(Date.now()));
-    majMenuPublic_();
     journal_(ctx.qui, 'reglage', '', k + ' : « ' + avant + ' » -> « ' + v + ' »');
     return { k: k, v: v };
   });
@@ -1285,14 +979,7 @@ function classeur_() {
 }
 
 function onglet_(nom) {
-  const ss = classeur_();
-  let sh = ss.getSheetByName(nom);
-  if (!sh && COLS[nom]) {
-    // Onglet ajouté par une nouvelle version : créé automatiquement, sans relancer autoriser().
-    sh = ss.insertSheet(nom);
-    sh.getRange(1, 1, 1, COLS[nom].length).setValues([COLS[nom]]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-  }
+  const sh = classeur_().getSheetByName(nom);
   if (!sh) throw err_('Onglet « ' + nom + ' » absent : lancez autoriser() dans l\'éditeur.');
   return sh;
 }
@@ -1404,7 +1091,6 @@ function valeurReglage_(type, v) {
     case 'jours': { const j = s.split(/[^0-9]+/).filter(String); if (!j.length || j.some(function (x) { return x < 1 || x > 7; })) throw err_('Jours de 1 (lundi) à 7 (dimanche), séparés par des virgules.'); return j.join(','); }
     case 'dates': { if (!s) return ''; const d = s.split(/[\s,;]+/).filter(String); d.forEach(dateValide_); return d.sort().join(','); }
     case 'email': if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) throw err_('Adresse e-mail attendue.'); return s.toLowerCase();
-    case 'prix': { const t = s.replace(/\s*€\s*$/, '').replace(',', '.'); if (!/^\d{1,4}(\.\d{1,2})?$/.test(t)) throw err_('Prix attendu (ex. 17 ou 18,5).'); return String(Number(t)); }
     default: return texte_(s, 100);
   }
 }
