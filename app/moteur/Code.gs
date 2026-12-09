@@ -85,7 +85,7 @@ const REGLAGES = {
   menu_jours: ['1,2,3,4,5,6', 'jours', 'Menu : jours de menu du midi (1 = lundi … 7 = dimanche)'],
   menu_max_choix: ['5', 'entier', 'Menu : nombre maximum de choix par rubrique'],
   menu_texte_repli: ['Menu du jour à découvrir sur place, du lundi au samedi midi', 'texte', 'Menu : texte affiché sur le site quand aucun menu n\'est publié pour le jour même'],
-  dest_menu: ['', 'email', 'Menu : adresse qui reçoit le PDF à imprimer (la boîte du bistrot)'],
+  dest_menu: ['', 'email', 'Menu : adresse qui reçoit le PDF à imprimer (vide = même adresse que « dest_autre », la boîte du bistrot)'],
   nom_menu: ['Menu du jour – Bistrot de Sainté', 'texte', 'Menu : nom affiché des mails du menu']
 };
 
@@ -448,10 +448,11 @@ function actMenuPublier_(p, ctx) {
   });
   // Envoi du PDF pour l'impression (après l'enregistrement : le site est à jour même si le mail échoue).
   res.mail = false;
-  if (!g.dest_menu) { res.avertissement = 'Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'; return res; }
+  const dest = g.dest_menu || g.dest_autre;
+  if (!dest) { res.avertissement = 'Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'; return res; }
   try {
     const titre = 'Menu du jour – ' + jourLong_(d) + (res.corrige ? ' (corrigé)' : '');
-    envoyerMail_(g.dest_menu, titre, 'Bonjour,\n\nVoici le menu du jour du ' + jourLong_(d) + (res.corrige ? ', corrigé' : '') + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jourLong_(d) + '.') + '\n\nLe module de réservation',
+    envoyerMail_(dest, titre, 'Bonjour,\n\nVoici le menu du jour du ' + jourLong_(d) + (res.corrige ? ', corrigé' : '') + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jourLong_(d) + '.') + '\n\nLe module de réservation',
       false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
     res.mail = true;
   } catch (e) {

@@ -215,8 +215,14 @@ ok(rm.menu.m.e.length === 2 && rm.menu.m.s.length === 5 && rm.menu.m.p[0].v === 
 const pdfMenu = Buffer.from('%PDF-1.4 menu').toString('base64');
 ok(!call('menuPublier', { d: today, m: menu, pdf: pdfMenu }, J).ok, 'publier : confirmation obligatoire');
 ok(!call('menuPublier', { d: today, m: menu, pdf: Buffer.from('pas un pdf').toString('base64'), confirme: true }, J).ok, 'publier : vrai PDF exigé');
+const destAutre = ctx.reglages_().dest_autre;
+call('reglage', { k: 'dest_autre', v: '' }, null, S2);
 let rp = call('menuPublier', { d: today, m: menu, pdf: pdfMenu, confirme: true }, J);
-ok(rp.ok && rp.r.mail === false && /dest_menu/.test(rp.r.avertissement), 'publié sur le site, PDF non envoyé sans dest_menu');
+ok(rp.ok && rp.r.mail === false && /dest_menu/.test(rp.r.avertissement), 'publié sur le site, PDF non envoyé sans aucune adresse');
+call('reglage', { k: 'dest_autre', v: destAutre }, null, S2);
+const nbm0 = stats.mails.length;
+rp = call('menuPublier', { d: today, m: menu, pdf: pdfMenu, confirme: true }, J);
+ok(rp.r.mail && stats.mails.length === nbm0 + 1 && new RegExp('^To: ' + destAutre.replace('.', '\\.'), 'm').test(stats.mails[nbm0]), 'dest_menu vide : PDF envoyé à dest_autre (boîte du bistrot)');
 let pubM = call('menuPublic', {}).r;
 ok(pubM.m && pubM.m.e[0].n === 'Velouté de courge' && pubM.carte.length === 2 && pubM.prix.deux === '17.5', 'site : menu du jour + carte + prix');
 ok(call('reglage', { k: 'dest_menu', v: 'boite@exemple.fr' }, null, S2).ok, 'dest_menu réglé');
