@@ -167,7 +167,8 @@ ok(!pub({ sujet: 'autre', nom: 'A', email: 'pasunmail', message: 'Bonjour', ms: 
 let rc = pub({ sujet: 'groupe', nom: 'Léa <b>Martin</b>', email: 'Lea@Exemple.fr', tel: '06 11 22 33 44', message: 'Bonjour,\n\nNous serons 14 samedi.\n=HYPERLINK', ms: 9000 });
 ok(rc.ok && stats.mails.length === nb0 + 1, 'message envoyé');
 const m1 = stats.mails[stats.mails.length - 1];
-ok(/^To: contact@exemple\.fr/m.test(m1) && /^Reply-To: lea@exemple\.fr/m.test(m1) && !/^From:/m.test(m1), 'groupe sans adresse dédiée → contact, répondre au visiteur, envoyé du compte (sans alias)');
+ok(/^To: contact@exemple\.fr/m.test(m1) && /^Reply-To: lea@exemple\.fr/m.test(m1) && /^From: =\?UTF-8\?B\?[^?]+\?= <proprietaire@exemple\.fr>/m.test(m1), 'groupe sans adresse dédiée → contact, répondre au visiteur, envoyé du compte (sans alias)');
+ok(Buffer.from(m1.match(/^From: =\?UTF-8\?B\?([^?]+)\?=/m)[1], 'base64').toString() === 'Formulaire du site – Bistrot de Sainté', 'nom affiché « Formulaire du site – Bistrot de Sainté » (v1.4)');
 ok(Buffer.from(m1.match(/^Subject: =\?UTF-8\?B\?(.*)\?=/m)[1], 'base64').toString().startsWith('Réservation de groupe – '), 'objet qui commence par le sujet');
 const corpsM = Buffer.from(m1.split('\r\n\r\n')[1], 'base64').toString();
 ok(corpsM.includes('Nous serons 14 samedi.') && !corpsM.includes('<b>'), 'retours à la ligne gardés, chevrons retirés');

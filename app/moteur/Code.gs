@@ -1,6 +1,6 @@
 /**
  * Module de réservation – Le Bistrot de Sainté · MOTEUR (API de données)
- * Version v1.3 – v1.1 (blocs 2, 3, 4) + formulaire de contact du site (bloc 5), qui ne dépend plus de l'alias d'envoi.
+ * Version v1.4 – v1.3 + nom d'expéditeur propre aux mails du formulaire de contact (« Formulaire du site – Bistrot de Sainté »).
  * Aucune adresse e-mail du bistrot dans ce fichier public : l'adresse d'envoi est un réglage (onglet Reglages).
  *
  * Script lié à son classeur (TEST ou PROD), créé et publié par le « Déployeur Réservations Bistrot ».
@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v1.3';
+const VERSION = 'v1.4';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -60,6 +60,7 @@ const REGLAGES = {
   expediteur: ['', 'email', 'Adresse d\'envoi des mails : l\'alias « réservations » du bistrot configuré dans Gmail'],
   nom_expediteur: ['Le Bistrot de Sainté', 'texte', 'Nom affiché des mails'],
   repondre_a_clients: ['', 'email', 'Adresse « répondre à » des mails envoyés aux clients (la boîte du bistrot)'],
+  nom_formulaire: ['Formulaire du site – Bistrot de Sainté', 'texte', 'Nom affiché des mails envoyés par le formulaire de contact'],
   // Formulaire de contact du site (bloc 5). Les adresses restent ici, côté serveur, jamais dans les pages.
   contact_ouvert: ['non', 'ouinon', 'Formulaire de contact du site actif (« oui » une fois l\'adresse contact ci-dessous remplie)'],
   dest_autre: ['', 'email', 'Contact : adresse « contact » du bistrot (autre demande, et repli de tous les sujets)'],
@@ -288,7 +289,7 @@ function actContact_(p) {
   const corps = 'Nouveau message depuis le formulaire du site.\n\nSujet : ' + SUJETS[sujet] + '\nNom : ' + nom + '\nE-mail : ' + email +
     (tel ? '\nTéléphone : ' + tel : '') + (pj ? '\nPièce jointe : ' + pj.nom : '') + '\n\n' + message +
     '\n\n—\nRépondez directement à ce mail : la réponse part au visiteur.';
-  envoyerMail_(dest, SUJETS[sujet] + ' – ' + nom + ' (formulaire du site)', corps, false, { replyTo: email, pj: pj });
+  envoyerMail_(dest, SUJETS[sujet] + ' – ' + nom + ' (formulaire du site)', corps, false, { replyTo: email, pj: pj, nom: g.nom_formulaire });
   cache.put('ctd:' + empreinte, '1', 600);
   verrou_(function () {
     ajouterLigne_(T.MESSAGES, { recu_le: maintenant_(), sujet: sujet, nom: nom, email: email, telephone: tel, longueur: String(message.length),
@@ -913,7 +914,10 @@ function envoyerMail_(a, sujet, corps, pourClient, opt) {
   const g = reglages_();
   const alias = g.alias_ok === 'oui' && !!g.expediteur;
   if (pourClient && !alias) throw new Error('alias reservations@ non configuré : mail client non envoyé');
-  const from = alias ? '=?UTF-8?B?' + Utilities.base64Encode(g.nom_expediteur, Utilities.Charset.UTF_8) + '?= <' + g.expediteur + '>' : '';
+  const nomUtf8 = function (n) { return '=?UTF-8?B?' + Utilities.base64Encode(n, Utilities.Charset.UTF_8) + '?='; };
+  // Nom affiché propre à un usage (ex. formulaire de contact) : adresse du compte d'hébergement, seul ce mail change, aucun réglage Gmail touché.
+  const from = opt.nom ? nomUtf8(opt.nom) + ' <' + (alias ? g.expediteur : Session.getEffectiveUser().getEmail()) + '>'
+    : (alias ? nomUtf8(g.nom_expediteur) + ' <' + g.expediteur + '>' : '');
   const lignes = [];
   if (from) lignes.push('From: ' + from);
   // « Répondre à » : le visiteur (formulaire), sinon pour un client la boîte du bistrot (réglage repondre_a_clients).
