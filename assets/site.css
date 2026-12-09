@@ -374,3 +374,13 @@ h1{letter-spacing:-.03em;line-height:1}
 section.court{padding-block:0 60px}
 .aiguillage{display:flex;flex-wrap:wrap;gap:12px;padding-top:24px}
 @media (max-width:860px){.seg{max-width:none}}
+
+/* Carte du soir d'hiver (09/12/2026) : rubriques et étiquette VEGAN */
+.carte-intro{max-width:760px}
+.carte-soir{align-items:start;margin-top:36px;gap:40px 56px}
+.carte-soir .rub h3{font-size:1.45rem;padding-bottom:6px;border-bottom:3px solid var(--vert);margin-bottom:4px}
+.carte-soir .stack{gap:30px}
+.vg{display:inline-block;margin-left:6px;padding:0 6px;border:1.5px solid var(--vert);border-radius:5px;font:800 .62rem/1.5 var(--f);letter-spacing:.08em;color:var(--vert);font-style:normal;vertical-align:2px;white-space:nowrap}
+.legende-vg{margin-top:26px;font-size:.88rem;color:var(--gris)}
+.legende-vg .vg{margin:0 6px 0 0}
+.court .pour-boire{max-width:560px}
