@@ -1,0 +1,53 @@
+import json, subprocess, time, os, sys
+from playwright.sync_api import sync_playwright
+srv = subprocess.Popen(['node','serveur.js'], stdout=subprocess.PIPE, text=True, env=dict(os.environ, LAT='300', FROID='300', MENU='oui'))
+while 'prêt' not in srv.stdout.readline(): pass
+jet = json.load(open('jetons.json'))
+LT = {'matches':[{'offset':0,'length':7,'message':'Faute de frappe possible.','replacements':[{'value':'Velouté'}]}]}
+res = {}
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    for nom, vp in [('ordi', {'width':1180,'height':820}), ('mobile', {'width':390,'height':844})]:
+        c = b.new_context(viewport=vp, accept_downloads=True); pg = c.new_page()
+        errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.add_init_script("try{localStorage.setItem('bdr:test:appareil','%s')}catch(e){}" % jet['J'])
+        pg.route('https://api.languagetool.org/**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(LT)))
+        pg.goto('http://127.0.0.1:8090/'); pg.wait_for_selector('.carte')
+        t0 = time.time(); pg.click('text=Menu du jour'); pg.wait_for_selector('#menu-statut:has-text("Publié")'); res[nom+' ouverture menu (s)'] = round(time.time()-t0, 2)
+        pg.screenshot(path='menu-'+nom+'.png', full_page=True)
+        # Modifier : faute volontaire puis correction
+        pg.fill('input[placeholder="Nom du plat"] >> nth=0', 'Veloute de potimarron')
+        pg.click('text=Vérifier l\'orthographe'); pg.wait_for_selector('.avert:has-text("Faute de frappe")')
+        pg.click('.avert .puce:text-is("Velouté")'); v = pg.input_value('input[placeholder="Nom du plat"] >> nth=0'); res[nom+' correction'] = v
+        # Aperçu
+        pg.click('button:text-is("Aperçu")'); pg.wait_for_selector('.modale .aide:has-text("tient"), .modale .aide:has-text("réduit")', timeout=15000)
+        pg.screenshot(path='apercu-'+nom+'.png')
+        with pg.expect_download() as dl: pg.click('text=Télécharger le PDF')
+        dl.value.save_as('menu-'+nom+'.pdf'); pg.click('.modale >> text=Fermer')
+        # Republier
+        t0 = time.time(); pg.click('button:text-is("Republier")'); pg.wait_for_selector('.modale >> text=Aucun mail n\'est envoyé aux clients')
+        conf = pg.inner_text('.modale'); pg.click('.modale .btn.principal')
+        pg.wait_for_selector('#menu-statut:has-text("Publié")', timeout=20000); res[nom+' republication (s)'] = round(time.time()-t0, 2)
+        res[nom+' confirmation sans adresse'] = '@' not in conf
+        # Historique
+        pg.click('text=Historique'); pg.wait_for_selector('.modale .ligne'); res[nom+' historique'] = pg.locator('.modale .ligne').count(); pg.click('.modale >> text=Fermer')
+        res[nom+' erreurs'] = errs
+        c.close()
+    # Patron : onglet La carte
+    c = b.new_context(viewport={'width':1180,'height':820}); pg = c.new_page()
+    pg.add_init_script("try{localStorage.setItem('bdr:test:appareil','%s');localStorage.setItem('bdr:test:session',JSON.stringify({s:'%s',email:'proprietaire@exemple.fr',nom:'Compte BBV',expire:Date.now()+3600e3}))}catch(e){}" % (jet['J'], jet['S']))
+    pg.goto('http://127.0.0.1:8090/#/patron/carte'); pg.wait_for_selector('text=La carte (plats à l\'année)')
+    pg.fill('input[placeholder="Nouveau plat"]', 'Croque du Bistrot'); pg.fill('input[placeholder^="Prix"] >> nth=-1', '12'); pg.click('button:text-is("Ajouter")')
+    pg.wait_for_selector('text=Plat enregistré'); pg.wait_for_timeout(1200)
+    res['carte ajout'] = pg.evaluate("[...document.querySelectorAll('input')].some(i => i.value === 'Croque du Bistrot')")
+    pg.screenshot(path='patron-carte.png', full_page=True)
+    # Page Le midi (essai)
+    for nom, vp in [('ordi', {'width':1180,'height':820}), ('mobile', {'width':390,'height':844})]:
+        pg.set_viewport_size(vp); t0 = time.time()
+        pg.goto('http://127.0.0.1:8090/app/test/le-midi-essai.html'); pg.wait_for_selector('.bds-mj', timeout=10000); res['le midi '+nom+' (s)'] = round(time.time()-t0, 2)
+        res['le midi damiers'] = pg.locator('#menu-du-jour .damier').count()
+        res['le midi croque'] = pg.locator('.bds-mj >> text=Croque du Bistrot').count()
+        pg.locator('#menu-du-jour').screenshot(path='lemidi-'+nom+'.png')
+    b.close()
+srv.kill()
+print(json.dumps(res, ensure_ascii=False, indent=1))

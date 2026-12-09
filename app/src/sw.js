@@ -1,7 +1,7 @@
 /* Service worker : l'appli s'ouvre aussitôt depuis le cache (même sans réseau), puis se met à jour en arrière-plan.
    Seuls les fichiers de l'appli sont gardés ; les données passent par le moteur et ne sont jamais mises en cache ici. */
 var CACHE = 'bdr-__V__';
-var FICHIERS = ['./', 'index.html', 'app.css?v=__V__', 'app.js?v=__V__', 'config.js?v=__V__', 'manifest.webmanifest', 'icone-192.png', 'icone-512.png'];
+var FICHIERS = ['./', 'index.html', 'app.css?v=__V__', 'app.js?v=__V__', 'menu-gabarit.js?v=__V__', 'config.js?v=__V__', 'manifest.webmanifest', 'icone-192.png', 'icone-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FICHIERS); }).then(function () { return self.skipWaiting(); }));
 });
