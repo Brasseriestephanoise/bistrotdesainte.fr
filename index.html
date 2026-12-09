@@ -14,7 +14,7 @@
 <link rel="preload" href="/assets/fonts/poppins-bold.woff" as="font" type="font/woff" crossorigin>
 <link rel="preload" as="image" href="/assets/img/ph-4f1c3524f1-1000x1250.webp" type="image/webp" fetchpriority="high">
 <link rel="stylesheet" href="/assets/site.css">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": ["Restaurant", "BarOrPub"], "@id": "https://bistrotdesainte.fr/#etablissement", "name": "Bistrot de Sainté", "url": "https://bistrotdesainte.fr/", "telephone": "+33422919640", "image": ["https://bistrotdesainte.fr/assets/img/hero.jpg"], "address": {"@type": "PostalAddress", "streetAddress": "7 place Jean-Jaurès", "postalCode": "42000", "addressLocality": "Saint-Étienne", "addressCountry": "FR"}, "servesCuisine": ["Cuisine de bistrot", "Cuisine française", "Assiettes à partager"], "menu": "https://bistrotdesainte.fr/le-midi/", "priceRange": "€€", "openingHoursSpecification": [{"@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday", "Tuesday"], "opens": "07:30", "closes": "00:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": ["Wednesday", "Thursday", "Friday"], "opens": "07:30", "closes": "01:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": "Saturday", "opens": "08:00", "closes": "01:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": "Sunday", "opens": "16:00", "closes": "23:00"}], "sameAs": ["https://www.instagram.com/bistrotdesainte/"]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": ["Restaurant", "BarOrPub"], "@id": "https://bistrotdesainte.fr/#etablissement", "name": "Bistrot de Sainté", "url": "https://bistrotdesainte.fr/", "telephone": "+33422919640", "image": ["https://bistrotdesainte.fr/assets/img/hero.jpg"], "address": {"@type": "PostalAddress", "streetAddress": "7 place Jean-Jaurès", "postalCode": "42000", "addressLocality": "Saint-Étienne", "addressCountry": "FR"}, "servesCuisine": ["Cuisine de bistrot", "Cuisine française", "Assiettes à partager"], "hasMenu": [{"@type": "Menu", "name": "Menu du midi", "url": "https://bistrotdesainte.fr/le-midi/"}, {"@type": "Menu", "name": "Carte du soir", "url": "https://bistrotdesainte.fr/le-soir/"}, {"@type": "Menu", "name": "Boissons", "url": "https://bistrotdesainte.fr/nos-boissons/"}], "priceRange": "€€", "openingHoursSpecification": [{"@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday", "Tuesday"], "opens": "07:30", "closes": "00:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": ["Wednesday", "Thursday", "Friday"], "opens": "07:30", "closes": "01:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": "Saturday", "opens": "08:00", "closes": "01:00"}, {"@type": "OpeningHoursSpecification", "dayOfWeek": "Sunday", "opens": "16:00", "closes": "23:00"}], "sameAs": ["https://www.instagram.com/bistrotdesainte/"]}</script>
 </head>
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
@@ -22,7 +22,7 @@
   <div class="wrap nav">
     <a class="logo" href="/" aria-label="Bistrot de Sainté – accueil"><img src="/assets/logo-horizontal-vert.svg" alt="Bistrot de Sainté" width="230" height="22"></a>
     <nav aria-label="Navigation principale">
-      <ul class="menu" id="menu"><li><a href="/le-midi/">Le midi</a></li><li><a href="/le-soir-et-le-bar/">Le soir &amp; le bar</a></li><li><a href="/le-lieu/">Le lieu</a></li><li><a href="/evenements/">Événements</a></li><li><a href="/privatisation/">Privatisation</a></li><li><a href="/infos-contact/">Infos &amp; contact</a></li></ul>
+      <ul class="menu" id="menu"><li class="dd"><a href="/la-carte/">La carte</a><ul class="sous" aria-label="La carte"><li><a href="/le-midi/">Midi</a></li><li><a href="/le-soir/">Soir</a></li><li><a href="/nos-boissons/">Boissons</a></li></ul></li><li><a href="/le-lieu/">Le lieu</a></li><li><a href="/evenements/">Événements</a></li><li><a href="/privatisation/">Privatisation</a></li><li><a href="/infos-contact/">Infos &amp; contact</a></li></ul>
     </nav>
     <a class="tel-head" href="tel:+33422919640">04 22 91 96 40</a>
     <a class="btn btn-plein btn-resa" href="/infos-contact/#nous-ecrire">Réserver</a>
@@ -51,7 +51,7 @@
   <section class="blocs-s">
     <div class="wrap blocs">
       <a class="bl b1" href="/le-midi/"><b>14 €</b><span>Le plat du jour, du lundi au samedi midi</span></a>
-      <a class="bl b2" href="/le-soir-et-le-bar/"><i class="dam"></i><b>14 + 1</b><span>Bières pression et un cidre, 100 % artisanaux</span></a>
+      <a class="bl b2" href="/nos-boissons/"><i class="dam"></i><b>14 + 1</b><span>Bières pression et un cidre, 100 % artisanaux</span></a>
       <a class="bl b3" href="/le-lieu/"><b>Fait maison</b><span>La cuisine de la cheffe Yvana, toujours une option végé</span></a>
       <a class="bl b4" href="/le-lieu/"><b>En terrasse</b><span>Sur la place Jean-Jaurès</span></a>
     </div>
@@ -94,7 +94,7 @@
   <div class="wrap">
     <div class="grille">
       <div class="logo-f stack"><img src="/assets/logo-creme.svg" alt="Bistrot de Sainté" width="170" height="60" loading="lazy"><p>Cuisine et bières du coin<br>7 place Jean-Jaurès, 42000 Saint-Étienne<br>04 22 91 96 40</p></div>
-      <ul><li><a href="/le-midi/">Le midi</a></li><li><a href="/le-soir-et-le-bar/">Le soir &amp; le bar</a></li><li><a href="/le-lieu/">Le lieu</a></li><li><a href="/evenements/">Événements</a></li><li><a href="/privatisation/">Privatisation</a></li><li><a href="/infos-contact/">Infos &amp; contact</a></li></ul>
+      <ul><li><a href="/le-midi/">Le midi</a></li><li><a href="/le-soir/">Le soir</a></li><li><a href="/nos-boissons/">Nos boissons</a></li><li><a href="/le-lieu/">Le lieu</a></li><li><a href="/evenements/">Événements</a></li><li><a href="/privatisation/">Privatisation</a></li><li><a href="/infos-contact/">Infos &amp; contact</a></li></ul>
       <ul><li><a href="https://www.instagram.com/bistrotdesainte/">Instagram</a></li><li><a href="https://www.google.com/maps/search/?api=1&amp;query=Bistrot+de+Saint%C3%A9+7+place+Jean-Jaur%C3%A8s+Saint-%C3%89tienne">Itinéraire et avis Google</a></li><li><a href="/mentions-legales/">Mentions légales</a></li><li><a href="/mentions-legales/#cookies" class="gerer-cookies">Gérer les cookies</a></li></ul>
     </div>
     <div class="evin"><span>L'abus d'alcool est dangereux pour la santé, à consommer avec modération.</span><span>Photos : Anthony Milan, BEN RCH</span></div>

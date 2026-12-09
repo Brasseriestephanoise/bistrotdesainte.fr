@@ -340,3 +340,37 @@ h1{letter-spacing:-.03em;line-height:1}
 .arche-f .diapo picture,figure .diapo picture{display:block}
 .arche{isolation:isolate}
 .arche .diapo,.arche .diapo .d-slide,.arche .diapo img{border-radius:inherit}
+
+/* Bloc S15 (09/12/2026) : menu « La carte » (Midi | Soir | Boissons), sélecteur collé, bandeaux */
+.menu .dd{position:relative}
+.menu .dd>a::after{content:"";display:inline-block;width:6px;height:6px;margin-left:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-3px) rotate(45deg)}
+.menu a.actif{border-bottom-color:var(--or)}
+.menu .sous{display:none;position:absolute;top:100%;left:-14px;z-index:30;list-style:none;margin:0;padding:8px;min-width:190px;background:var(--blanc);border:1px solid var(--ligne);border-radius:12px;box-shadow:0 10px 24px -14px rgba(0,0,0,.35)}
+.menu .dd:hover .sous,.menu .dd:focus-within .sous{display:block}
+.menu .sous a{display:block;padding:8px 10px;border-radius:8px;border-bottom:0;text-transform:none;letter-spacing:0;font-size:.92rem}
+.menu .sous a:hover,.menu .sous a[aria-current="page"]{background:#F1EAD0;border-bottom:0}
+@media (max-width:1160px){
+  .menu .dd>a::after{display:none}
+  .menu .sous{display:block;position:static;min-width:0;padding:0 0 6px 18px;background:none;border:0;box-shadow:none;border-radius:0}
+  .menu .sous a{padding:8px 0;font-size:.9rem;background:none}
+  .menu .sous a[aria-current="page"]{background:none;color:var(--or)}
+}
+.carte-nav{position:sticky;top:calc(82px + env(safe-area-inset-top,0px));z-index:15;background:var(--creme);padding-block:12px}
+.seg{display:flex;gap:6px;max-width:460px;padding:5px;background:#F1EAD0;border-radius:999px}
+.seg a{flex:1;text-align:center;font-weight:700;font-size:.95rem;color:var(--vert);padding:10px 0;border-radius:999px;text-decoration:none}
+.seg a:hover{background:rgba(16,94,53,.08)}
+.seg a[aria-current="page"]{background:var(--vert);color:var(--creme);box-shadow:0 2px 6px -2px rgba(16,94,53,.6)}
+.bandeau-carte{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;max-width:760px;margin-top:4px;padding:14px 18px;border-radius:12px}
+.bandeau-carte.or{background:var(--or);color:var(--creme)}
+.bandeau-carte.vert{background:var(--vert);color:var(--creme)}
+.bandeau-carte p{margin:0;display:grid;gap:2px}
+.bandeau-carte b{font-size:.8rem;font-weight:800;letter-spacing:.14em}
+.bandeau-carte span{font-size:.85rem}
+.bandeau-carte a{flex:none;background:var(--creme);color:var(--vert);font-weight:800;font-size:.88rem;border-radius:999px;padding:9px 16px;text-decoration:none}
+.bandeau-carte a:hover{background:var(--blanc)}
+.a-carte{margin-top:22px}
+.pour-boire{position:relative;display:grid;gap:12px;justify-items:start;background:var(--blanc);border:1px solid var(--ligne);border-radius:6px;padding:30px 26px 26px;box-shadow:0 10px 30px rgba(16,94,53,.08)}
+.pour-boire .damier{position:absolute;left:0;right:0;top:0;height:10px;background-size:10px 10px;border-radius:6px 6px 0 0}
+section.court{padding-block:0 60px}
+.aiguillage{display:flex;flex-wrap:wrap;gap:12px;padding-top:24px}
+@media (max-width:860px){.seg{max-width:none}}
