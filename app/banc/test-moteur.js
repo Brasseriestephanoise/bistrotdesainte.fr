@@ -204,14 +204,18 @@ const c1 = call('carteEnregistrer', { n: 'Salade du moment', d: 'lentilles, toas
 const c2 = call('carteEnregistrer', { n: 'Tartare de bœuf', d: 'frites et salade', p: '18,5' }, null, S2).r.i;
 ok(call('carteListe', {}, null, S2).r.length === 2, 'carte : 2 plats');
 ok(call('reglage', { k: 'prix_formule_deux', v: '17,50 €' }, null, S2).r.v === '17.5' && !call('reglage', { k: 'prix_plat_du_jour', v: 'gratuit' }, null, S2).ok, 'prix contrôlés');
-const menu = { e: [{ n: 'Velouté de courge', d: 'toast à la fourme' }, { n: '=HYPERLINK("x")', d: '' }, { n: '' }], p: [{ n: 'Steak de céleri', d: 'purée', v: 1 }, { n: 'Saucisse', d: 'sarasson', v: 0 }],
-  s: [1, 2, 3, 4, 5, 6, 7].map(i => ({ n: 'Dessert ' + i })), f: 1 };
+const menu = { e: [{ n: 'Velouté de courge', d: 'toast à la fourme', v: 1 }, { n: '=HYPERLINK("x")', d: '' }, { n: '' }], p: [{ n: 'Steak de céleri', d: 'purée', v: 1 }, { n: 'Saucisse', d: 'sarasson', v: 0 }],
+  s: [1, 2, 3, 4, 5, 6, 7].map(i => ({ n: 'Dessert ' + i })), fr: ['Fourme de Montbrison', 'Saint-nectaire', '', 'Comté en trop'] };
 rm = call('menuEnregistrer', { d: today, m: menu }, J);
 ok(rm.ok && rm.r.statut === 'brouillon', 'brouillon enregistré');
 ok(!sheets.Menus.rows.flat().some(c => String(c).startsWith('#FORMULE#')), 'menu : aucune formule écrite');
 ok(call('menuPublic', {}).r.m === null, 'brouillon pas sur le site');
 rm = call('menuLire', { d: today }, J).r;
 ok(rm.menu.m.e.length === 2 && rm.menu.m.s.length === 5 && rm.menu.m.p[0].v === 1 && rm.menu.statut === 'brouillon', 'menu nettoyé (vides retirés, 5 max)');
+ok(rm.menu.m.e[0].v === 1 && JSON.stringify(rm.menu.m.fr) === '["Fourme de Montbrison","Saint-nectaire"]', 'v2.1 : végé sur une entrée, fromages du jour (3 max, vides de fin retirés)');
+ok(rm.fro.nb === 3 && rm.fro.fa.n === 'Faisselle' && rm.fro.inc === 'Fromage ET dessert ? +3€ seulement', 'v2.1 : faisselle et ligne d\'incitation (montant du réglage)');
+let jm = call('jour', { d: today }, J).r.mj;
+ok(jm && jm.pub === 0 && jm.fr.length === 2 && jm.e[0].v === 1 && !jm.e[0].d, 'v2.1 : écran du jour = menu en bref (brouillon) avec fromages et végé');
 const pdfMenu = Buffer.from('%PDF-1.4 menu').toString('base64');
 ok(!call('menuPublier', { d: today, m: menu, pdf: pdfMenu }, J).ok, 'publier : confirmation obligatoire');
 ok(!call('menuPublier', { d: today, m: menu, pdf: Buffer.from('pas un pdf').toString('base64'), confirme: true }, J).ok, 'publier : vrai PDF exigé');
@@ -235,16 +239,19 @@ ok(Buffer.from(mm.match(/^From: =\?UTF-8\?B\?([^?]+)\?=/m)[1], 'base64').toStrin
 ok(call('menuPublic', {}).r.m.e[0].d === 'toast à la fourme et noisettes', 'site : menu corrigé');
 ok(call('carteRupture', { i: c1, r: 1 }, J).ok && call('menuPublic', {}).r.carte.length === 1, 'rupture du jour : plat retiré du site');
 ok(call('carteRupture', { i: c1, r: 0 }, J).ok && call('menuPublic', {}).r.carte.length === 2, 'rupture annulée');
-ok(sheets.Plats.rows.length - 1 === 9 && sheets.Plats.rows.find(l => l[2] === 'Velouté de courge')[5] === '1', 'plats comptés une fois (pas à la correction)');
+ok(sheets.Plats.rows.length - 1 === 11 && sheets.Plats.rows.some(l => l[1] === 'f' && l[2] === 'Saint-nectaire') && sheets.Plats.rows.find(l => l[2] === 'Velouté de courge')[5] === '1', 'plats comptés une fois (pas à la correction)');
 const demain = ctx.ajouterJours_(today, 1);
 rm = call('menuLire', { d: demain }, J).r;
-ok(!rm.menu && rm.pre && rm.pre.date === today && rm.pre.m.e[0].n === 'Velouté de courge' && rm.plats.length === 9, 'lendemain : pré-rempli + suggestions');
+ok(!rm.menu && rm.pre && rm.pre.date === today && rm.pre.m.e[0].n === 'Velouté de courge' && rm.plats.length === 11 && rm.pre.m.fr.length === 2, 'lendemain : pré-rempli + suggestions');
 ok(call('menuEnregistrer', { d: demain, m: rm.pre.m }, J).ok && call('menuPublier', { d: demain, m: rm.pre.m, pdf: pdfMenu, confirme: true }, J).ok, 'menu de demain publié d\'avance');
 ok(call('menuPublic', {}).r.d === today && call('menuPublic', {}).r.m.e[0].d === 'toast à la fourme et noisettes', 'site : toujours le menu du jour, pas celui de demain');
 G.regler(new Date(Date.now() + 3 * 86400000));
 ok(call('menuPublic', {}).r.m === null, 'jamais un vieux menu : repli 3 jours plus tard');
 G.regler(null);
 ok(call('menuHistorique', {}, J).r.length === 2, 'historique');
+ok(call('jour', { d: today }, J).r.mj.pub === 1, 'v2.1 : écran du jour suit la publication');
+ok(call('reglage', { k: 'prix_fromage', v: '3,5' }, null, S2).ok && call('menuPublic', {}).r.fro.inc === 'Fromage ET dessert ? +3,5€ seulement', 'v2.1 : incitation suit le prix du fromage');
+call('reglage', { k: 'prix_fromage', v: '3' }, null, S2);
 ok(call('dicoAjouter', { mot: 'Papytaine' }, J).ok && call('menuLire', { d: today }, J).r.dico.indexOf('papytaine') >= 0 && !call('dicoAjouter', { mot: 'deux mots' }, J).ok, 'dictionnaire');
 ok(sheets.Journal.rows.some(l => l[2] === 'menu_republie') && sheets.Journal.rows.some(l => l[2] === 'carte_rupture'), 'journal : qui et quand');
 

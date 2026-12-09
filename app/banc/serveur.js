@@ -22,7 +22,7 @@ if (process.env.MENU === 'oui') {
   [['Burger du Bistrot', 'steak haché, cheddar, frites maison', '16'], ['Planche mixte', 'charcuterie et fromages', '11€ ou 20€'], ['Salade de chèvre chaud', '', '13']]
     .forEach(([n, d, p], k) => call('carteEnregistrer', { n, d, p, o: k + 1, a: true }, null, S));
   call('menuPublier', { d: G.ctx.aujourdhui_(), confirme: true, pdf: Buffer.from('%PDF-1.4 essai').toString('base64'),
-    m: { e: [{ n: 'Velouté de potimarron', d: 'crème de châtaigne' }, { n: 'Œuf mimosa' }], p: [{ n: 'Bœuf bourguignon', d: 'purée maison' }, { n: 'Risotto aux champignons', v: 1 }], s: [{ n: 'Tarte Tatin' }], f: 1 } }, J);
+    m: { e: [{ n: 'Velouté de potimarron', d: 'crème de châtaigne', v: 1 }, { n: 'Œuf mimosa' }], p: [{ n: 'Bœuf bourguignon', d: 'purée maison' }, { n: 'Risotto aux champignons', v: 1 }], s: [{ n: 'Tarte Tatin' }], fr: ['Fourme de Montbrison', 'Saint-nectaire', 'Chèvre frais'] } }, J);
 }
 fs.writeFileSync(__dirname + '/jetons.json', JSON.stringify({ J, S }));
 const typ = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff': 'font/woff', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' };

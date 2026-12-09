@@ -37,10 +37,11 @@
       '.bds-mj .date{text-transform:capitalize;margin:.2em 0 1em;color:var(--or,#9a7a2e)}' +
       '.bds-mj .prix{display:flex;flex-wrap:wrap;justify-content:center;gap:.4em 1.6em;margin:0 0 1.2em;font-size:.95em}' +
       '.bds-mj .prix b{color:var(--vert,#105E35)}' +
-      '.bds-mj h4{margin:1.2em 0 .4em;letter-spacing:.08em;color:var(--vert,#105E35)}' +
+      '.bds-mj h4{margin:1.2em 0 .4em;letter-spacing:.06em;color:var(--vert,#105E35);font-weight:700}' +
       '.bds-mj .plat{margin:.15em 0}.bds-mj .plat b{font-weight:600}' +
       '.bds-mj .desc{display:block;font-size:.9em;opacity:.8}' +
-      '.bds-mj .veg{font-style:italic;color:var(--or,#9a7a2e);font-size:.85em;margin-left:.4em}' +
+      '.bds-mj .veg{display:inline-block;margin-left:.45em;padding:0 .55em;border:1.5px solid var(--vert,#105E35);border-radius:10px;font-size:.62em;font-weight:700;letter-spacing:.08em;vertical-align:.25em;color:var(--vert,#105E35)}' +
+      '.bds-mj .inc{color:#A2762A;font-weight:700;font-size:.9em;margin:.3em 0 0}' +
       '.bds-mj .ou{font-style:italic;opacity:.6;font-size:.85em;margin:.1em 0}' +
       '.bds-mj .carte{list-style:none;padding:0;margin:0}.bds-mj .carte li{margin:.3em 0}' +
       '.bds-mj .carte .p{color:var(--or,#9a7a2e);font-weight:600;margin-right:.5em}'
@@ -52,7 +53,7 @@
     var b = el('div', null, el('h4', { text: titre }));
     liste.forEach(function (x, i) {
       if (i > 0) b.appendChild(el('div', { class: 'ou', text: 'ou' }));
-      b.appendChild(el('div', { class: 'plat' }, el('b', { text: x.n }), x.v ? el('span', { class: 'veg', text: 'végétarien' }) : null,
+      b.appendChild(el('div', { class: 'plat' }, el('b', { text: x.n }), x.v ? el('span', { class: 'veg', text: 'VÉGÉ' }) : null,
         x.d ? el('span', { class: 'desc', text: x.d }) : null));
     });
     return b;
@@ -63,16 +64,18 @@
     var milieu = el('div', { class: 'bds-mj' });
     var m = r.m, p = r.prix || {};
     if (m) {
-      milieu.appendChild(el('h3', { text: 'Le menu du jour' }));
+      milieu.appendChild(el('h3', { text: 'Formule du jour' }));
       milieu.appendChild(el('p', { class: 'date', text: jourLong(r.d) }));
       milieu.appendChild(el('div', { class: 'prix' },
-        p.complete ? el('span', null, 'entrée + plat + dessert : ', el('b', { text: euros(p.complete) })) : null,
-        p.deux ? el('span', null, 'entrée + plat OU plat + dessert : ', el('b', { text: euros(p.deux) })) : null,
-        p.plat ? el('span', null, 'plat du jour : ', el('b', { text: euros(p.plat) })) : null,
-        p.fromage && m.f ? el('span', null, 'supp. fromage : ', el('b', { text: euros(p.fromage) })) : null));
-      [['ENTRÉES', m.e], ['PLATS', m.p], ['DESSERTS', m.s]].forEach(function (x) { var b = rubrique(x[0], x[1]); if (b) milieu.appendChild(b); });
-      if (m.f && r.fromage) milieu.appendChild(el('p', { class: 'plat', style: 'margin-top:1em' },
-        el('b', { text: 'et / ou fromage' }), el('span', { class: 'desc', text: r.fromage })));
+        p.complete ? el('span', null, 'Entrée + plat + dessert : ', el('b', { text: euros(p.complete) })) : null,
+        p.deux ? el('span', null, 'Entrée + plat ou plat + dessert : ', el('b', { text: euros(p.deux) })) : null,
+        p.plat ? el('span', null, 'Plat du jour : ', el('b', { text: euros(p.plat) })) : null));
+      // Desserts : desserts du jour, puis fromages du jour et faisselle (lignes fixes), puis la ligne d'incitation
+      var fro = r.fro || {}, desserts = (m.s || []).slice();
+      if (fro.nb > 0) desserts.push({ n: fro.nb > 1 ? 'Sélection de ' + fro.nb + ' fromages du jour' : 'Fromage du jour', d: (m.fr || []).filter(Boolean).join(', ') });
+      if (fro.fa && fro.fa.n) desserts.push({ n: fro.fa.n, d: fro.fa.d });
+      [['Entrées', m.e], ['Plats', m.p], ['Desserts', desserts]].forEach(function (x) { var b = rubrique(x[0], x[1]); if (b) milieu.appendChild(b); });
+      if (fro.inc && desserts.length) milieu.appendChild(el('p', { class: 'inc', text: fro.inc }));
     } else {
       milieu.appendChild(el('h3', { text: 'Le menu du jour' }));
       milieu.appendChild(el('p', { text: r.repli || '' }));
@@ -83,7 +86,7 @@
         ul.appendChild(el('li', null, c.p ? el('span', { class: 'p', text: /€/.test(c.p) ? c.p : euros(c.p) }) : null, el('b', { text: c.n }),
           c.d ? el('span', { class: 'desc', text: c.d }) : null));
       });
-      milieu.appendChild(el('div', null, el('h4', { text: 'LA CARTE' }), ul));
+      milieu.appendChild(el('div', null, el('h4', { text: 'La carte' }), ul));
     }
     // On remplace seulement ce qu'il y a entre les deux damiers du site.
     Array.prototype.slice.call(hote.children).forEach(function (c) { if (!/\bdamier\b/.test(c.className)) hote.removeChild(c); });

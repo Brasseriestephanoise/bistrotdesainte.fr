@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.0';
+const VERSION = 'v2.1';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -81,7 +81,10 @@ const REGLAGES = {
   prix_formule_deux: ['17', 'prix', 'Menu : entrée + plat ou plat + dessert (€)'],
   prix_plat_du_jour: ['14', 'prix', 'Menu : plat du jour (€)'],
   prix_fromage: ['3', 'prix', 'Menu : supplément fromage (€)'],
-  ligne_fromage: ['sec ou faisselle', 'texte', 'Menu : ligne sous « fromage » (vide = pas de fromage proposé)'],
+  menu_nb_fromages: ['3', 'entier', 'Menu : nombre de fromages du jour (« Sélection de N fromages du jour » ; 0 = pas de ligne fromages)'],
+  faisselle_nom: ['Faisselle', 'texte', 'Menu : choix fixe proposé après les fromages (vide = pas de faisselle)'],
+  faisselle_desc: ['nature, crème ou coulis de fruits', 'texte', 'Menu : description de la faisselle'],
+  menu_incitation: ['Fromage ET dessert ? +{prix}€ seulement', 'texte', 'Menu : ligne sous les desserts ({prix} = supplément fromage ; vide = pas de ligne)'],
   menu_jours: ['1,2,3,4,5,6', 'jours', 'Menu : jours de menu du midi (1 = lundi … 7 = dimanche)'],
   menu_max_choix: ['5', 'entier', 'Menu : nombre maximum de choix par rubrique'],
   menu_texte_repli: ['Menu du jour à découvrir sur place, du lundi au samedi midi', 'texte', 'Menu : texte affiché sur le site quand aucun menu n\'est publié pour le jour même'],
@@ -364,7 +367,7 @@ function actMenuPublic_() {
     const r = lireLigne_(onglet_(T.MENUS), ligne);
     if (r.publie) { try { m = JSON.parse(r.publie); } catch (e) { m = null; } }
   }
-  const res = { d: auj, m: m, prix: prixMenu_(g), fromage: g.ligne_fromage, carte: carteDuJour_(auj), repli: g.menu_texte_repli };
+  const res = { d: auj, m: m, prix: prixMenu_(g), fro: fromagesInfo_(g), carte: carteDuJour_(auj), repli: g.menu_texte_repli };
   cache.put(cle, JSON.stringify(res), 3600);
   return res;
 }
@@ -374,7 +377,7 @@ function actMenuLire_(p) {
   const d = dateValide_(p.d || aujourdhui_());
   const g = reglages_();
   const res = { d: d, carte: [],
-    prix: prixMenu_(g), fromage: g.ligne_fromage, max: Math.max(1, Math.min(8, Number(g.menu_max_choix) || 5)), jours: g.menu_jours,
+    prix: prixMenu_(g), fro: fromagesInfo_(g), max: Math.max(1, Math.min(8, Number(g.menu_max_choix) || 5)), jours: g.menu_jours,
     plats: platsConnus_(), dico: dicoMots_() };
   const ligne = ligneMenu_(d);
   if (ligne) {
@@ -398,7 +401,7 @@ function actMenuLire_(p) {
 function actMenuEnregistrer_(p, ctx) {
   const d = dateValide_(p.d);
   const m = nettoyerMenu_(p.m);
-  return verrou_(function () {
+  const out = verrou_(function () {
     const sh = onglet_(T.MENUS);
     const ligne = ligneMenu_(d);
     const now = maintenant_();
@@ -412,6 +415,8 @@ function actMenuEnregistrer_(p, ctx) {
       publie_le: '', publie_par: '', nb_publications: '0' });
     return { v: 1, statut: 'brouillon' };
   });
+  CacheService.getScriptCache().remove('mjour:' + d);
+  return out;
 }
 
 /**
@@ -441,6 +446,7 @@ function actMenuPublier_(p, ctx) {
         publie_le: now, publie_par: ctx.qui, nb_publications: '1' });
     }
     if (!deja) compterPlats_(m, d);
+    CacheService.getScriptCache().remove('mjour:' + d);
     if (!prop_('MENU_DERNIER') || d >= prop_('MENU_DERNIER')) propSet_('MENU_DERNIER', d);
     majMenuPublic_();
     journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m));
@@ -536,15 +542,17 @@ function actCarteEnregistrer_(p, ctx) {
 function nettoyerMenu_(m) {
   m = (m && typeof m === 'object') ? m : {};
   const max = Math.max(1, Math.min(8, entierReglage_('menu_max_choix') || 5));
-  function liste(a, veggie) {
+  function liste(a) {
     return (Array.isArray(a) ? a : []).map(function (it) {
       const o = { n: texte_(it && it.n, 70), d: texte_(it && it.d, 180) };
-      if (veggie && it && it.v) o.v = 1;
+      if (it && it.v) o.v = 1;
       return o;
     }).filter(function (o) { return o.n; }).slice(0, max);
   }
-  const out = { e: liste(m.e), p: liste(m.p, true), s: liste(m.s) };
-  out.f = m.f ? 1 : 0;
+  const out = { e: liste(m.e), p: liste(m.p), s: liste(m.s) };
+  const nbf = Math.max(0, Math.min(6, entierReglage_('menu_nb_fromages')));
+  out.fr = (Array.isArray(m.fr) ? m.fr : []).slice(0, nbf).map(function (x) { return texte_(x, 60); });
+  while (out.fr.length && !out.fr[out.fr.length - 1]) out.fr.pop();
   return out;
 }
 
@@ -567,6 +575,13 @@ function ligneMenu_(d) {
 
 function prixMenu_(g) {
   return { complete: g.prix_formule_complete, deux: g.prix_formule_deux, plat: g.prix_plat_du_jour, fromage: g.prix_fromage };
+}
+
+/** Lignes fixes de la rubrique Desserts (v2.1) : nombre de fromages, faisselle, ligne d'incitation (montant = supplément fromage). */
+function fromagesInfo_(g) {
+  const prix = String(g.prix_fromage || '').replace('.', ',');
+  return { nb: Math.max(0, Math.min(6, Number(g.menu_nb_fromages) || 0)), fa: g.faisselle_nom ? { n: g.faisselle_nom, d: g.faisselle_desc } : null,
+    inc: String(g.menu_incitation || '').replace(/\{prix\}/g, prix) };
 }
 
 function carteListe_() {
@@ -598,8 +613,9 @@ function compterPlats_(m, d) {
   const tous = lireTout_(T.PLATS);
   const index = {};
   tous.forEach(function (x) { index[x.cle] = x; });
-  ['e', 'p', 's'].forEach(function (r) {
-    m[r].forEach(function (it) {
+  const fr = (m.fr || []).filter(Boolean).map(function (n) { return { n: n, d: '' }; });
+  ['e', 'p', 's', 'f'].forEach(function (r) {
+    (r === 'f' ? fr : m[r]).forEach(function (it) {
       const cle = r + '|' + normaliser_(it.n);
       const x = index[cle];
       if (x) ecrireCellules_(sh, x._ligne, COLS.Plats, { nb: String((Number(x.nb) || 0) + 1), dernier: d, description: it.d || x.description, veggie: it.v ? 'oui' : x.veggie });
@@ -621,10 +637,30 @@ function dicoMots_() {
 function normaliser_(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim(); }
 
 /** Nouvelle version du menu public : le cache de la page « Le midi » est renouvelé (compteur, pas l'heure, pour ne jamais retomber sur la même clé). */
+/** Écran du jour de la tablette (v2.1) : le menu du midi en bref (publié, sinon brouillon), avec les fromages du jour. En cache. */
+function menuDuJourEcran_(d) {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('mjour:' + d);
+  if (c) return JSON.parse(c);
+  let res = null;
+  const ligne = ligneMenu_(d);
+  if (ligne) {
+    const r = lireLigne_(onglet_(T.MENUS), ligne);
+    let m = null;
+    try { m = JSON.parse(r.publie || r.brouillon || 'null'); } catch (e) { m = null; }
+    if (m) {
+      const court = function (a) { return (a || []).map(function (x) { return x.v ? { n: x.n, v: 1 } : { n: x.n }; }); };
+      res = { pub: r.publie ? 1 : 0, e: court(m.e), p: court(m.p), s: court(m.s), fr: (m.fr || []).filter(Boolean) };
+    }
+  }
+  cache.put('mjour:' + d, JSON.stringify(res), 3600);
+  return res;
+}
+
 function majMenuPublic_() { propSet_('MENU_PUB_V', String((Number(prop_('MENU_PUB_V')) || 0) + 1)); }
 
 function resumeMenu_(m) {
-  return ['e', 'p', 's'].map(function (r) { return m[r].map(function (x) { return x.n; }).join(' / '); }).join(' | ');
+  return ['e', 'p', 's'].map(function (r) { return m[r].map(function (x) { return x.n; }).join(' / '); }).join(' | ') + ((m.fr || []).length ? ' | fromages : ' + m.fr.filter(Boolean).join(', ') : '');
 }
 
 function jourLong_(d) {
@@ -641,7 +677,7 @@ function jourLong_(d) {
 function actJour_(p) {
   const date = p.d ? dateValide_(p.d) : aujourdhui_();
   const ver = versionJour_(date);
-  const base = { d: date, v: ver, auj: aujourdhui_(), h: Utilities.formatDate(new Date(), TZ, 'HH:mm') };
+  const base = { d: date, v: ver, auj: aujourdhui_(), h: Utilities.formatDate(new Date(), TZ, 'HH:mm'), mj: menuDuJourEcran_(date) };
   if (p.v && Number(p.v) === ver && p.rv === versionReglages_()) { base.m = 0; return base; }
   base.j = lireJour_(date);
   base.g = reglagesEcran_();

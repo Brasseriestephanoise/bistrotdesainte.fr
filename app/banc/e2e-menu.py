@@ -13,8 +13,12 @@ with sync_playwright() as p:
         pg.add_init_script("try{localStorage.setItem('bdr:test:appareil','%s')}catch(e){}" % jet['J'])
         pg.route('https://api.languagetool.org/**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(LT)))
         pg.goto('http://127.0.0.1:8090/'); pg.wait_for_selector('.carte')
-        t0 = time.time(); pg.click('text=Menu du jour'); pg.wait_for_selector('#menu-statut:has-text("Publié")'); res[nom+' ouverture menu (s)'] = round(time.time()-t0, 2)
+        pg.wait_for_selector('.menu-midi .mm-fro', timeout=15000); res[nom+' écran du jour : fromages'] = pg.inner_text('.mm-fro'); res[nom+' écran du jour : végé'] = pg.locator('.menu-midi .vege').count()
+        pg.screenshot(path='jour-'+nom+'.png')
+        t0 = time.time(); pg.click('.hb:text-is("Menu du jour")'); pg.wait_for_selector('#menu-statut:has-text("Publié")'); res[nom+' ouverture menu (s)'] = round(time.time()-t0, 2)
         pg.screenshot(path='menu-'+nom+'.png', full_page=True)
+        res[nom+' champs fromages'] = pg.locator('input[placeholder^="Fromage "]').count(); res[nom+' cases végé'] = pg.locator('label:has-text("Végé") input').count()
+        pg.fill('input[placeholder^="Fromage 3"]', 'Chèvre frais du Pilat')
         # Modifier : faute volontaire puis correction
         pg.fill('input[placeholder="Nom du plat"] >> nth=0', 'Veloute de potimarron')
         pg.click('text=Vérifier l\'orthographe'); pg.wait_for_selector('.avert:has-text("Faute de frappe")')
