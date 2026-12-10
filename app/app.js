@@ -344,7 +344,8 @@
         el('span', { class: 'aide', text: mj.pub ? 'publié' : 'brouillon, pas encore publié' }),
         el('button', { class: 'act', text: 'Ouvrir', onclick: function () { aller('#/menu/' + date); } })),
       mj.fr && mj.fr.length ? el('div', { class: 'mm-fro' }, el('b', { text: 'Fromages du jour : ' }), mj.fr.join(' · ')) : null,
-      ligne('Entrées', mj.e), ligne('Plats', mj.p), ligne('Desserts', mj.s));
+      ligne('Entrées', mj.e), ligne('Plats', mj.p), ligne('Desserts', mj.s),
+      mj.cj && mj.cj.length ? el('div', { class: 'mm-l' }, el('b', { text: 'À la carte' }), mj.cj.map(function (x, i) { return el('span', null, i ? ' · ' : '', x.n + ' : ' + x.d); })) : null);
   }
 
   function blocService(ja, k, titre) {
@@ -849,15 +850,29 @@
     }
     if (r.carte && r.carte.length) {
       var carte = el('div', { class: 'panneau' }, el('h3', { text: 'LA CARTE' }),
-        el('p', { class: 'aide', text: d === auj ? 'Cochez « pas aujourd\'hui » en cas de rupture : le plat disparaît du site et du PDF.' : 'Les ruptures se cochent le jour même.' }));
+        el('p', { class: 'aide', text: d === auj ? 'Cochez « pas aujourd\'hui » en cas de rupture : le plat disparaît du PDF.' : 'Les ruptures se cochent le jour même.' }));
       r.carte.forEach(function (c) {
         var t = el('input', { type: 'checkbox', style: 'width:auto;margin-right:8px', disabled: d !== auj }); t.checked = !!c.r;
         t.addEventListener('change', function () {
           c.r = t.checked ? 1 : 0; lsSet('menu:' + d, JSON.stringify(r));
           mettreEnFile({ a: 'carteRupture', p: { i: c.i, r: c.r }, d: d, lib: c.n });
         });
-        carte.appendChild(el('div', { class: 'ligne' }, el('div', null, el('b', { text: c.n }), c.d ? el('div', { class: 'aide', text: c.d }) : null),
-          el('label', { style: 'display:flex;align-items:center;white-space:nowrap' }, t, 'pas aujourd\'hui')));
+        var champ = null;
+        if (c.j) {
+          // v2.4 : description du jour (pré-remplie avec la veille, sinon la fiche) ; vide = description fixe
+          MS.m.cj = MS.m.cj || {};
+          if (MS.m.cj[c.i] === undefined) MS.m.cj[c.i] = c.d || '';
+          var dj = el('input', { value: MS.m.cj[c.i], maxlength: '160', placeholder: 'Description du jour (vide = « ' + (c.d || '') + ' »)', autocomplete: 'off' });
+          dj.addEventListener('input', function () { MS.m.cj[c.i] = dj.value; menuModifie(); });
+          var fdj = el('div');
+          (MS.fautes['cj' + c.i] || []).forEach(function (f) { fdj.appendChild(ligneFaute(f, MS.m.cj)); });
+          champ = el('div', { style: 'margin-top:6px' }, el('label', { class: 'aide', text: 'Description du jour' }), dj, fdj);
+        }
+        var tete = [el('div', null, el('b', { text: c.n }), c.d && !c.j ? el('div', { class: 'aide', text: c.d }) : null),
+          el('label', { style: 'display:flex;align-items:center;white-space:nowrap' }, t, 'pas aujourd\'hui')];
+        carte.appendChild(c.j
+          ? el('div', { class: 'ligne', style: 'display:block' }, el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, tete[0], tete[1]), champ)
+          : el('div', { class: 'ligne' }, tete[0], tete[1]));
       });
       page.appendChild(carte);
     }
@@ -922,6 +937,7 @@
     var champs = [];
     RUB.forEach(function (R) { (MS.m[R[0]] || []).forEach(function (it, i) { if (it.n) champs.push({ cle: R[0] + i, it: it, f: 'n', t: it.n }); if (it.d) champs.push({ cle: R[0] + i, it: it, f: 'd', t: it.d }); }); });
     (MS.m.fr || []).forEach(function (t, i) { if (t) champs.push({ cle: 'fr' + i, it: MS.m.fr, f: i, t: t }); });
+    Object.keys(MS.m.cj || {}).forEach(function (id) { if (MS.m.cj[id]) champs.push({ cle: 'cj' + id, it: MS.m.cj, f: id, t: MS.m.cj[id] }); });
     if (!champs.length) { toast('Rien à vérifier.'); return; }
     var texte = '', pos = [];
     champs.forEach(function (c) { pos.push(texte.length); texte += c.t + '\n\n'; });
@@ -984,6 +1000,7 @@
     }
     RUB.forEach(function (R) { (MS.m[R[0]] || []).forEach(function (it, i) { appliquer(it, R[0] + i); }); });
     (MS.m.fr || []).forEach(function (t, i) { appliquer(MS.m.fr, 'fr' + i); });
+    Object.keys(MS.m.cj || {}).forEach(function (id) { appliquer(MS.m.cj, 'cj' + id); });
     MS.fautes = {}; menuModifie(); rendreMenu(); toast('Corrections appliquées.');
   }
 
@@ -993,7 +1010,7 @@
     var auj = aujourdhui();
     return { date: MS.d, prix: r.prix || {}, e: MS.m.e.filter(function (x) { return x.n; }), p: MS.m.p.filter(function (x) { return x.n; }), s: MS.m.s.filter(function (x) { return x.n; }),
       fr: (MS.m.fr || []).slice(0, (r.fro || {}).nb || 0).filter(Boolean), fro: r.fro || {},
-      carte: (r.carte || []).filter(function (c) { return !(MS.d === auj && c.r); }).map(function (c) { return { n: c.n, d: c.d, p: c.p }; }) };
+      carte: (r.carte || []).filter(function (c) { return !(MS.d === auj && c.r); }).map(function (c) { return { n: c.n, d: (c.j && MS.m.cj && MS.m.cj[c.i] && MS.m.cj[c.i].trim()) || c.d, p: c.p }; }) };
   }
 
   function apercuMenu() {
@@ -1069,7 +1086,7 @@
           el('div', null, el('b', { text: maj1(libCourt(h.d)) }), h.nb > 1 ? ' (corrigé)' : '', el('div', { class: 'aide', text: resume })),
           el('button', { class: 'act', text: 'Reprendre', onclick: function () {
             confirmer('Reprendre ce menu ?', ['Le menu du ' + libDate(h.d) + ' remplace ce qui est saisi pour le ' + libDate(MS.d) + '. Rien n\'est publié tant que vous n\'appuyez pas sur « Publier ».'], 'Reprendre')
-              .then(function (ok) { if (!ok) return; MS.m = copieMenu({ e: h.m.e, p: h.m.p, s: h.m.s, fr: h.m.fr || [] }); menuModifie(); m.fermer(); rendreMenu(); });
+              .then(function (ok) { if (!ok) return; MS.m = copieMenu({ e: h.m.e, p: h.m.p, s: h.m.s, fr: h.m.fr || [], cj: h.m.cj || {} }); menuModifie(); m.fermer(); rendreMenu(); });
           } })));
       });
     }).catch(function (e) { vider(zone).appendChild(el('div', { class: 'msg-err', text: e.message })); });
@@ -1080,22 +1097,24 @@
     appel('carteListe', {}).then(function (liste) {
       vider(zone);
       zone.appendChild(el('h3', { text: 'La carte (plats à l\'année)' }));
-      zone.appendChild(el('p', { class: 'aide', text: 'Nom, description et prix s\'affichent sous le menu du jour (site et PDF). « Retirer » enlève le plat de la carte sans l\'effacer ; l\'équipe coche « pas aujourd\'hui » en cas de rupture. Les prix de la formule se règlent dans l\'onglet Réglages.' }));
+      zone.appendChild(el('p', { class: 'aide', text: '« Description du jour » : l\'équipe réécrit chaque jour la description de ce plat dans l\'écran Menu du jour (le nom et le prix restent ici). Nom, description et prix s\'affichent sur le PDF du menu (sur le site, le bloc « À la carte » est écrit par Site). « Retirer » enlève le plat de la carte sans l\'effacer ; l\'équipe coche « pas aujourd\'hui » en cas de rupture. Les prix de la formule se règlent dans l\'onglet Réglages.' }));
       liste.concat([{ i: '', n: '', d: '', p: '', a: true, o: 0 }]).forEach(function (c) {
         var n = el('input', { value: c.n, placeholder: c.i ? '' : 'Nouveau plat', maxlength: '80' });
         var dd = el('input', { value: c.d, placeholder: 'Description', maxlength: '160' });
         var p = el('input', { value: c.p, placeholder: 'Prix (ex. 13 ou 11€ ou 20€)', maxlength: '20', style: 'max-width:200px' });
         var o = el('input', { value: String(c.o || ''), type: 'number', placeholder: 'Ordre', style: 'max-width:90px' });
+        var jr = el('input', { type: 'checkbox', style: 'width:auto;margin-right:6px' }); jr.checked = !!c.j;
         function envoyer(actif) {
-          appel('carteEnregistrer', { i: c.i, n: n.value, d: dd.value, p: p.value, o: Number(o.value) || 0, a: actif }).then(function () {
+          appel('carteEnregistrer', { i: c.i, n: n.value, d: dd.value, p: p.value, o: Number(o.value) || 0, a: actif, j: jr.checked }).then(function () {
             toast(actif === false ? 'Plat retiré de la carte' : 'Plat enregistré'); ongCarte(zone);
           }).catch(function (e) { toast(e.message, 5000); });
         }
         zone.appendChild(el('div', { class: 'ligne', style: 'display:block;opacity:' + (c.a ? 1 : 0.55) },
-          el('div', { class: 'rang' }, n, dd), el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap' }, p, o,
+          el('div', { class: 'rang' }, n, dd), el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center' }, p, o,
+            el('label', { style: 'display:flex;align-items:center;font-size:14px;white-space:nowrap', title: 'L\'équipe peut écrire chaque jour la description de ce plat dans l\'écran Menu du jour' }, jr, 'Description du jour'),
             el('button', { class: 'act', text: c.i ? 'Enregistrer' : 'Ajouter', onclick: function () { envoyer(c.i ? c.a : true); } }),
             c.i ? (c.a ? el('button', { class: 'act rouge', text: 'Retirer', onclick: function () {
-              confirmer('Retirer « ' + c.n + ' » de la carte ?', ['Le plat n\'apparaîtra plus sous le menu du jour (site et PDF). Il reste enregistré : « Remettre » le fait revenir.'], 'Retirer').then(function (ok) { if (ok) envoyer(false); });
+              confirmer('Retirer « ' + c.n + ' » de la carte ?', ['Le plat n\'apparaîtra plus sur le PDF du menu du jour. Il reste enregistré : « Remettre » le fait revenir.'], 'Retirer').then(function (ok) { if (ok) envoyer(false); });
             } }) : el('button', { class: 'act', text: 'Remettre', onclick: function () { envoyer(true); } })) : null)));
       });
     }).catch(erreurDans(zone));
