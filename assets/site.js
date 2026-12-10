@@ -4,9 +4,14 @@
   // horaires en minutes depuis minuit ; fermeture après minuit = +1440
   var H={0:[960,1380],1:[450,1440],2:[450,1440],3:[450,1500],4:[450,1500],5:[450,1500],6:[480,1500]};
   var T={0:'16h – 23h',1:'7h30 – 0h',2:'7h30 – 0h',3:'7h30 – 1h',4:'7h30 – 1h',5:'7h30 – 1h',6:'8h – 1h'};
-  var d=new Date(),j=d.getDay(),mn=d.getHours()*60+d.getMinutes();
-  var hier=(j+6)%7,ouvert=(mn>=H[j][0]&&mn<H[j][1])||(mn+1440<H[hier][1]);
-  document.querySelectorAll('.h-auj').forEach(function(e){e.textContent=T[j];});
+  // Fêtes de fin d'année (bloc S16) : null = fermé. À retirer après le 1er janvier 2027.
+  var F={'2026-12-24':[450,1080],'2026-12-25':null,'2026-12-31':[450,1080],'2027-01-01':null};
+  var FT={'2026-12-24':'7h30 – 18h','2026-12-25':'Fermé','2026-12-31':'7h30 – 18h','2027-01-01':'Fermé'};
+  var cle=function(x){return x.getFullYear()+'-'+('0'+(x.getMonth()+1)).slice(-2)+'-'+('0'+x.getDate()).slice(-2);};
+  var plage=function(x){var k=cle(x);return k in F?F[k]:H[x.getDay()];};
+  var d=new Date(),j=d.getDay(),mn=d.getHours()*60+d.getMinutes(),veille=new Date(d.getFullYear(),d.getMonth(),d.getDate()-1);
+  var pa=plage(d),pv=plage(veille),ouvert=(!!pa&&mn>=pa[0]&&mn<pa[1])||(!!pv&&mn+1440<pv[1]);
+  document.querySelectorAll('.h-auj').forEach(function(e){e.textContent=FT[cle(d)]||T[j];});
   document.querySelectorAll('.etat').forEach(function(e){e.textContent=ouvert?'Ouvert maintenant':'Fermé pour le moment';if(!ouvert)e.parentNode.classList.add('ferme');});
   // Adresse e-mail protégée (bloc S3) : jamais en clair dans le HTML
   var r=function(s){return s.split('').reverse().join('');};
