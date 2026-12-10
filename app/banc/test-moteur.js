@@ -203,14 +203,20 @@ ok(call('carteEnregistrer', { n: 'Salade du moment', d: 'lentilles, toast fourme
 const c1 = call('carteEnregistrer', { n: 'Salade du moment', d: 'lentilles, toast fourme', p: '13' }, null, S2).r.i;
 const c2 = call('carteEnregistrer', { n: 'Tartare de bœuf', d: 'frites et salade', p: '18,5' }, null, S2).r.i;
 ok(call('carteListe', {}, null, S2).r.length === 2, 'carte : 2 plats');
+// v2.4 : description du jour
+sheets.Carte.rows[0].pop(); ctx.ENTETES_VUS_ = null;
+ok(call('carteEnregistrer', { i: c1, n: 'Salade du moment', d: 'lentilles, toast fourme', p: '13', j: true }, null, S2).ok && sheets.Carte.rows[0][9] === 'jour', 'v2.4 : colonne « jour » ajoutée à un onglet Carte existant');
+ok(call('carteListe', {}, null, S2).r.find(x => x.i === c1).j === true && call('carteListe', {}, null, S2).r.find(x => x.i === c2).j === false, 'v2.4 : case « Description du jour » enregistrée');
 ok(call('reglage', { k: 'prix_formule_deux', v: '17,50 €' }, null, S2).r.v === '17.5' && !call('reglage', { k: 'prix_plat_du_jour', v: 'gratuit' }, null, S2).ok, 'prix contrôlés');
-const menu = { e: [{ n: 'Velouté de courge', d: 'toast à la fourme', v: 1 }, { n: '=HYPERLINK("x")', d: '' }, { n: '' }], p: [{ n: 'Steak de céleri', d: 'purée', v: 1 }, { n: 'Saucisse', d: 'sarasson', v: 0 }],
+const menu = { cj: { [c1]: 'betterave, chèvre, noix', [c2]: 'interdit (pas de case)', XX: 'inconnu' }, e: [{ n: 'Velouté de courge', d: 'toast à la fourme', v: 1 }, { n: '=HYPERLINK("x")', d: '' }, { n: '' }], p: [{ n: 'Steak de céleri', d: 'purée', v: 1 }, { n: 'Saucisse', d: 'sarasson', v: 0 }],
   s: [1, 2, 3, 4, 5, 6, 7].map(i => ({ n: 'Dessert ' + i })), fr: ['Fourme de Montbrison', 'Saint-nectaire', '', 'Comté en trop'] };
 rm = call('menuEnregistrer', { d: today, m: menu }, J);
 ok(rm.ok && rm.r.statut === 'brouillon', 'brouillon enregistré');
 ok(!sheets.Menus.rows.flat().some(c => String(c).startsWith('#FORMULE#')), 'menu : aucune formule écrite');
 ok(call('menuPublic', {}).r.m === null, 'brouillon pas sur le site');
 rm = call('menuLire', { d: today }, J).r;
+ok(JSON.stringify(rm.menu.m.cj) === JSON.stringify({ [c1]: 'betterave, chèvre, noix' }) && rm.carte.find(x => x.i === c1).j === 1 && !rm.carte.find(x => x.i === c2).j, 'v2.4 : description du jour gardée seulement pour les plats cochés');
+ok(call('jour', { d: today }, J).r.mj.cj[0].d === 'betterave, chèvre, noix', 'v2.4 : description du jour sur l\'écran du jour');
 ok(rm.menu.m.e.length === 2 && rm.menu.m.s.length === 5 && rm.menu.m.p[0].v === 1 && rm.menu.statut === 'brouillon', 'menu nettoyé (vides retirés, 5 max)');
 ok(rm.menu.m.e[0].v === 1 && JSON.stringify(rm.menu.m.fr) === '["Fourme de Montbrison","Saint-nectaire"]', 'v2.1 : végé sur une entrée, fromages du jour (3 max, vides de fin retirés)');
 ok(rm.fro.nb === 3 && rm.fro.fa.n === 'Faisselle' && rm.fro.inc === 'Fromage ET dessert ? +3€ seulement', 'v2.1 : faisselle et ligne d\'incitation (montant du réglage)');

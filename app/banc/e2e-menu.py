@@ -19,6 +19,8 @@ with sync_playwright() as p:
         pg.screenshot(path='menu-'+nom+'.png', full_page=True)
         res[nom+' champs fromages'] = pg.locator('input[placeholder^="Fromage "]').count(); res[nom+' cases végé'] = pg.locator('label:has-text("Végé") input').count()
         pg.fill('input[placeholder^="Fromage 3"]', 'Chèvre frais du Pilat')
+        dj = pg.locator('input[placeholder^="Description du jour"]'); res[nom+' champ description du jour'] = dj.count(); res[nom+' pré-rempli'] = dj.input_value()
+        dj.fill('betterave rôtie, chèvre frais, noix')
         # Modifier : faute volontaire puis correction
         pg.fill('input[placeholder="Nom du plat"] >> nth=0', 'Veloute de potimarron')
         pg.click('text=Vérifier l\'orthographe'); pg.wait_for_selector('.avert:has-text("Faute de frappe")')
@@ -34,6 +36,10 @@ with sync_playwright() as p:
         pg.wait_for_selector('#menu-statut:has-text("Publié")', timeout=20000); res[nom+' republication (s)'] = round(time.time()-t0, 2)
         res[nom+' confirmation sans adresse'] = '@' not in conf
         # Historique
+        pg.click('text=← Réservations'); pg.wait_for_selector('.menu-midi'); pg.wait_for_timeout(2500); pg.reload(); pg.wait_for_selector('.menu-midi'); pg.wait_for_timeout(1500)
+        loc = pg.locator('.menu-midi .mm-l:has-text("À la carte")'); res[nom+' écran du jour : à la carte'] = loc.inner_text() if loc.count() else 'absent'
+        if nom == 'ordi': pg.screenshot(path='/tmp/jour-carte.png')
+        pg.click('.hb:text-is("Menu du jour")'); pg.wait_for_selector('#menu-statut')
         pg.click('text=Historique'); pg.wait_for_selector('.modale .ligne'); res[nom+' historique'] = pg.locator('.modale .ligne').count(); pg.click('.modale >> text=Fermer')
         res[nom+' erreurs'] = errs
         c.close()

@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.3';
+const VERSION = 'v2.4';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -36,7 +36,7 @@ const COLS = {
   Menus: ['date', 'statut', 'version', 'brouillon', 'publie', 'maj_le', 'maj_par', 'publie_le', 'publie_par', 'nb_publications'],
   Plats: ['cle', 'rubrique', 'nom', 'description', 'veggie', 'nb', 'dernier'],
   Dico: ['mot', 'ajoute_le', 'ajoute_par'],
-  Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par']
+  Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par', 'jour']
 };
 
 /** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
@@ -395,7 +395,7 @@ function actMenuLire_(p) {
   }
   // Seuls les plats « actifs » de la carte vont à l'écran
   res.carte = carteListe_().filter(function (c) { return c.actif === 'oui'; })
-    .map(function (c) { return { i: c.id, n: c.nom, d: c.description, p: c.prix, r: c.rupture === aujourdhui_() ? 1 : 0 }; });
+    .map(function (c) { const o = { i: c.id, n: c.nom, d: c.description, p: c.prix, r: c.rupture === aujourdhui_() ? 1 : 0 }; if (c.jour === 'oui') o.j = 1; return o; });
   return res;
 }
 
@@ -513,14 +513,14 @@ function actDicoAjouter_(p, ctx) {
 }
 
 function actCarteListe_() {
-  return carteListe_().map(function (c) { return { i: c.id, o: Number(c.ordre) || 0, n: c.nom, d: c.description, p: c.prix, a: c.actif === 'oui', r: c.rupture }; });
+  return carteListe_().map(function (c) { return { i: c.id, o: Number(c.ordre) || 0, n: c.nom, d: c.description, p: c.prix, a: c.actif === 'oui', r: c.rupture, j: c.jour === 'oui' }; });
 }
 
 /** Un plat de la carte (création ou modification) ; « retirer » = actif « non » (réversible, rien n'est effacé). */
 function actCarteEnregistrer_(p, ctx) {
   const nom = texte_(p.n, 80);
   if (!nom) throw err_('Le nom du plat est obligatoire.');
-  const item = { nom: nom, description: texte_(p.d, 160), prix: texte_(p.p, 20), actif: p.a === false ? 'non' : 'oui', ordre: String(Number(p.o) || 0) };
+  const item = { nom: nom, description: texte_(p.d, 160), prix: texte_(p.p, 20), actif: p.a === false ? 'non' : 'oui', ordre: String(Number(p.o) || 0), jour: p.j ? 'oui' : 'non' };
   return verrou_(function () {
     const liste = carteListe_();
     const now = maintenant_();
@@ -535,7 +535,7 @@ function actCarteEnregistrer_(p, ctx) {
     }
     CacheService.getScriptCache().remove('carte');
     majMenuPublic_();
-    journal_(ctx.qui, exist ? 'carte_modif' : 'carte_ajout', id, nom + ' · ' + item.prix + ' · ' + (item.actif === 'oui' ? 'à la carte' : 'retiré'));
+    journal_(ctx.qui, exist ? 'carte_modif' : 'carte_ajout', id, nom + ' · ' + item.prix + ' · ' + (item.actif === 'oui' ? 'à la carte' : 'retiré') + (item.jour === 'oui' ? ' · description du jour' : ''));
     return { i: id };
   });
 }
@@ -556,6 +556,12 @@ function nettoyerMenu_(m) {
   const nbf = Math.max(0, Math.min(6, entierReglage_('menu_nb_fromages')));
   out.fr = (Array.isArray(m.fr) ? m.fr : []).slice(0, nbf).map(function (x) { return texte_(x, 60); });
   while (out.fr.length && !out.fr[out.fr.length - 1]) out.fr.pop();
+  // v2.4 : descriptions du jour des plats de La carte cochés « Description du jour » (le nom et le prix restent aux patrons)
+  if (m.cj && typeof m.cj === 'object') {
+    const ok = {};
+    carteListe_().forEach(function (c) { if (c.jour === 'oui') ok[c.id] = true; });
+    Object.keys(m.cj).forEach(function (id) { const t = texte_(m.cj[id], 160); if (ok[id] && t) { out.cj = out.cj || {}; out.cj[id] = t; } });
+  }
   return out;
 }
 
@@ -654,6 +660,7 @@ function menuDuJourEcran_(d) {
     if (m) {
       const court = function (a) { return (a || []).map(function (x) { return x.v ? { n: x.n, v: 1 } : { n: x.n }; }); };
       res = { pub: r.publie ? 1 : 0, e: court(m.e), p: court(m.p), s: court(m.s), fr: (m.fr || []).filter(Boolean) };
+      if (m.cj) res.cj = carteListe_().filter(function (c) { return m.cj[c.id] && c.actif === 'oui'; }).map(function (c) { return { n: c.nom, d: m.cj[c.id] }; });
     }
   }
   cache.put('mjour:' + d, JSON.stringify(res), 3600);
@@ -663,7 +670,9 @@ function menuDuJourEcran_(d) {
 function majMenuPublic_() { propSet_('MENU_PUB_V', String((Number(prop_('MENU_PUB_V')) || 0) + 1)); }
 
 function resumeMenu_(m) {
-  return ['e', 'p', 's'].map(function (r) { return m[r].map(function (x) { return x.n; }).join(' / '); }).join(' | ') + ((m.fr || []).length ? ' | fromages : ' + m.fr.filter(Boolean).join(', ') : '');
+  const cj = m.cj ? Object.keys(m.cj).map(function (k) { return m.cj[k]; }) : [];
+  return ['e', 'p', 's'].map(function (r) { return m[r].map(function (x) { return x.n; }).join(' / '); }).join(' | ') + ((m.fr || []).length ? ' | fromages : ' + m.fr.filter(Boolean).join(', ') : '') +
+    (cj.length ? ' | carte du jour : ' + cj.join(' ; ') : '');
 }
 
 function jourLong_(d) {
@@ -1342,8 +1351,17 @@ function onglet_(nom) {
     sh.setFrozenRows(1);
   }
   if (!sh) throw err_('Onglet « ' + nom + ' » absent : lancez autoriser() dans l\'éditeur.');
+  // Colonne ajoutée par une nouvelle version (ex. « jour » de la Carte en v2.4) : en-tête complété une fois par exécution.
+  ENTETES_VUS_ = ENTETES_VUS_ || {};
+  if (COLS[nom] && !ENTETES_VUS_[nom]) {
+    ENTETES_VUS_[nom] = true;
+    const n = COLS[nom].length, tete = sh.getRange(1, 1, 1, n).getDisplayValues()[0];
+    let l = n; while (l > 0 && !tete[l - 1]) l--;
+    if (l < n) sh.getRange(1, l + 1, 1, n - l).setValues([COLS[nom].slice(l)]).setFontWeight('bold');
+  }
   return sh;
 }
+var ENTETES_VUS_ = null;
 
 function lireTout_(nom) {
   const sh = onglet_(nom);
