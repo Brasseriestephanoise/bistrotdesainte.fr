@@ -13,13 +13,13 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.4';
+const VERSION = 'v2.5';
 const TZ = 'Europe/Paris';
 
 const T = {
   RESA: 'Reservations', JOURS: 'Jours', APPAREILS: 'Appareils', ADMINS: 'Patrons', SESSIONS: 'Sessions',
   REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements', MESSAGES: 'Messages',
-  MENUS: 'Menus', PLATS: 'Plats', DICO: 'Dico', CARTE: 'Carte'
+  MENUS: 'Menus', PLATS: 'Plats', DICO: 'Dico', CARTE: 'Carte', BOISSONS: 'Boissons'
 };
 const COLS = {
   Reservations: ['id', 'date', 'service', 'heure', 'nom', 'telephone', 'tel_chiffres', 'email', 'couverts', 'zone', 'venue',
@@ -36,7 +36,8 @@ const COLS = {
   Menus: ['date', 'statut', 'version', 'brouillon', 'publie', 'maj_le', 'maj_par', 'publie_le', 'publie_par', 'nb_publications'],
   Plats: ['cle', 'rubrique', 'nom', 'description', 'veggie', 'nb', 'dernier'],
   Dico: ['mot', 'ajoute_le', 'ajoute_par'],
-  Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par', 'jour']
+  Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par', 'jour'],
+  Boissons: ['id', 'ordre', 'nom', 'detail', 'prix', 'actif', 'maj_le', 'maj_par']
 };
 
 /** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
@@ -89,7 +90,10 @@ const REGLAGES = {
   menu_max_choix: ['5', 'entier', 'Menu : nombre maximum de choix par rubrique'],
   menu_texte_repli: ['Menu du jour à découvrir sur place, du lundi au samedi midi', 'texte', 'Menu : texte affiché sur le site quand aucun menu n\'est publié pour le jour même'],
   dest_menu: ['', 'email', 'Menu : adresse qui reçoit le PDF à imprimer (vide = même adresse que « dest_autre », la boîte du bistrot)'],
-  nom_menu: ['Menu du jour – Bistrot de Sainté', 'texte', 'Menu : nom affiché des mails du menu']
+  nom_menu: ['Menu du jour – Bistrot de Sainté', 'texte', 'Menu : nom affiché des mails du menu'],
+  boissons_actif: ['oui', 'ouinon', 'Menu : encadré « Suggestions boissons » sur le PDF du menu (lignes dans l\'onglet patron « Boissons du midi »)'],
+  boissons_titre: ['SUGGESTIONS BOISSONS DU BISTROT', 'texte', 'Menu : titre de l\'encadré boissons'],
+  boissons_note: ['Retrouvez la carte des boissons sous votre menu.', 'texte', 'Menu : note en bas de l\'encadré boissons (vide = pas de note)']
 };
 
 const RUBRIQUES = { e: 'entrée', p: 'plat', s: 'dessert' };
@@ -169,6 +173,8 @@ function ACTIONS_() {
     dicoAjouter: ['equipe', actDicoAjouter_],
     carteListe: ['patron', actCarteListe_],
     carteEnregistrer: ['patron', actCarteEnregistrer_],
+    boissonsListe: ['patron', actBoissonsListe_],
+    boissonsEnregistrer: ['patron', actBoissonsEnregistrer_],
     jour: ['equipe', actJour_],
     fiche: ['equipe', actFiche_],
     enregistrer: ['equipe', actEnregistrer_],
@@ -380,7 +386,7 @@ function actMenuLire_(p) {
   const g = reglages_();
   const res = { d: d, carte: [],
     prix: prixMenu_(g), fro: fromagesInfo_(g), max: Math.max(1, Math.min(8, Number(g.menu_max_choix) || 5)), jours: g.menu_jours,
-    plats: platsConnus_(), dico: dicoMots_() };
+    plats: platsConnus_(), dico: dicoMots_(), bo: boissonsDuMenu_(g) };
   const ligne = ligneMenu_(d);
   if (ligne) {
     const r = lireLigne_(onglet_(T.MENUS), ligne);
@@ -451,7 +457,7 @@ function actMenuPublier_(p, ctx) {
     CacheService.getScriptCache().remove('mjour:' + d);
     if (!prop_('MENU_DERNIER') || d >= prop_('MENU_DERNIER')) propSet_('MENU_DERNIER', d);
     majMenuPublic_();
-    journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m));
+    journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m) + (p.bx ? ' | encadré boissons retiré faute de place' : ''));
     return { corrige: deja > 0, publie_le: now, v: version };
   });
   // Envoi du PDF pour l'impression (après l'enregistrement : le site est à jour même si le mail échoue).
@@ -536,6 +542,72 @@ function actCarteEnregistrer_(p, ctx) {
     CacheService.getScriptCache().remove('carte');
     majMenuPublic_();
     journal_(ctx.qui, exist ? 'carte_modif' : 'carte_ajout', id, nom + ' · ' + item.prix + ' · ' + (item.actif === 'oui' ? 'à la carte' : 'retiré') + (item.jour === 'oui' ? ' · description du jour' : ''));
+    return { i: id };
+  });
+}
+
+/* ----- Boissons du midi (v2.5) : encadré « Suggestions boissons du bistrot » du PDF ----- */
+
+const BOISSONS_MAX = 5;
+/** Lignes de départ, écrites une seule fois, à la création de l'onglet (consigne du 11/12/2026) ; jamais sur un onglet qui a des lignes. */
+const BOISSONS_DEPART = [
+  ['Vins à la verse', 'Viognier (blanc) ou Côtes du Forez de Stéphanie Guillot (rouge)', 'pichet 25 cl · 6,50€ / 50 cl · 12€'],
+  ['Badoit ou Montarcher 1 L', '', '5€'],
+  ['14 bières pression brassées près d\'ici', 'La Brasserie Stéphanoise et La Part des Autres. Demandez la bière du moment !', '']
+];
+function preremplirBoissons_(sh) {
+  if (sh.getLastRow() > 1) return;
+  const now = maintenant_();
+  const lignes = BOISSONS_DEPART.map(function (b, i) {
+    const o = { id: 'B' + Utilities.getUuid().slice(0, 8).toUpperCase(), ordre: String(i + 1), nom: b[0], detail: b[1], prix: b[2], actif: 'oui', maj_le: now, maj_par: 'installation v2.5' };
+    return COLS.Boissons.map(function (c) { return cellule_(o[c]); });
+  });
+  sh.getRange(2, 1, lignes.length, COLS.Boissons.length).setValues(lignes);
+  journal_('installation v2.5', 'boissons_init', '', BOISSONS_DEPART.map(function (b) { return b[0]; }).join(' ; '));
+}
+
+function boissonsListe_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('boissons');
+  if (c) return JSON.parse(c);
+  const l = lireTout_(T.BOISSONS).sort(function (a, b) { return (Number(a.ordre) || 0) - (Number(b.ordre) || 0); });
+  cache.put('boissons', JSON.stringify(l), 3600);
+  return l;
+}
+
+/** Ce que le PDF affiche : null si l'encadré est désactivé ou vide. */
+function boissonsDuMenu_(g) {
+  if (g.boissons_actif !== 'oui') return null;
+  const l = boissonsListe_().filter(function (b) { return b.actif === 'oui' && b.nom; }).slice(0, BOISSONS_MAX)
+    .map(function (b) { return { n: b.nom, d: b.detail, p: b.prix }; });
+  return l.length ? { t: g.boissons_titre || 'SUGGESTIONS BOISSONS DU BISTROT', nt: g.boissons_note || '', l: l } : null;
+}
+
+function actBoissonsListe_() {
+  return boissonsListe_().map(function (b) { return { i: b.id, o: Number(b.ordre) || 0, n: b.nom, d: b.detail, p: b.prix, a: b.actif === 'oui' }; });
+}
+
+/** Une ligne de l'encadré (création ou modification) ; « retirer » = actif « non » (réversible, rien n'est effacé) ; 5 lignes actives au plus. */
+function actBoissonsEnregistrer_(p, ctx) {
+  const nom = texte_(p.n, 60);
+  if (!nom) throw err_('Le nom de la boisson est obligatoire.');
+  const item = { nom: nom, detail: texte_(p.d, 140), prix: texte_(p.p, 50), actif: p.a === false ? 'non' : 'oui', ordre: String(Number(p.o) || 0) };
+  return verrou_(function () {
+    const liste = boissonsListe_();
+    const now = maintenant_();
+    let id = String(p.i || '');
+    const exist = id ? liste.filter(function (x) { return x.id === id; })[0] : null;
+    if (id && !exist) throw err_('Ligne introuvable.');
+    const actives = liste.filter(function (x) { return x.actif === 'oui' && x.id !== id; }).length;
+    if (item.actif === 'oui' && actives >= BOISSONS_MAX) throw err_('5 lignes au plus dans l\'encadré : retirez-en une avant.');
+    if (exist) ecrireCellules_(onglet_(T.BOISSONS), exist._ligne, COLS.Boissons, Object.assign(item, { maj_le: now, maj_par: ctx.qui }));
+    else {
+      id = 'B' + Utilities.getUuid().slice(0, 8).toUpperCase();
+      if (!p.o) item.ordre = String(liste.length + 1);
+      ajouterLigne_(T.BOISSONS, Object.assign({ id: id, maj_le: now, maj_par: ctx.qui }, item));
+    }
+    CacheService.getScriptCache().remove('boissons');
+    journal_(ctx.qui, exist ? 'boissons_modif' : 'boissons_ajout', id, nom + (item.prix ? ' · ' + item.prix : '') + ' · ' + (item.actif === 'oui' ? 'dans l\'encadré' : 'retiré'));
     return { i: id };
   });
 }
@@ -1314,9 +1386,11 @@ function installer_() {
   ss.setSpreadsheetTimeZone(TZ);
   Object.keys(COLS).forEach(function (nom) {
     let sh = ss.getSheetByName(nom);
+    const nouveau = !sh;
     if (!sh) sh = ss.insertSheet(nom);
     sh.getRange(1, 1, 1, COLS[nom].length).setValues([COLS[nom]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    if (nouveau && nom === T.BOISSONS) preremplirBoissons_(sh);
   });
   const f1 = ss.getSheetByName('Feuille 1') || ss.getSheetByName('Sheet1');
   if (f1 && f1.getLastRow() === 0) ss.deleteSheet(f1);
@@ -1349,6 +1423,7 @@ function onglet_(nom) {
     sh = ss.insertSheet(nom);
     sh.getRange(1, 1, 1, COLS[nom].length).setValues([COLS[nom]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    if (nom === T.BOISSONS) preremplirBoissons_(sh);
   }
   if (!sh) throw err_('Onglet « ' + nom + ' » absent : lancez autoriser() dans l\'éditeur.');
   // Colonne ajoutée par une nouvelle version (ex. « jour » de la Carte en v2.4) : en-tête complété une fois par exécution.

@@ -264,4 +264,26 @@ call('reglage', { k: 'prix_fromage', v: '3' }, null, S2);
 ok(call('dicoAjouter', { mot: 'Papytaine' }, J).ok && call('menuLire', { d: today }, J).r.dico.indexOf('papytaine') >= 0 && !call('dicoAjouter', { mot: 'deux mots' }, J).ok, 'dictionnaire');
 ok(sheets.Journal.rows.some(l => l[2] === 'menu_republie') && sheets.Journal.rows.some(l => l[2] === 'carte_rupture'), 'journal : qui et quand');
 
+// v2.5 : boissons du midi (encadré du PDF)
+ok(sheets.Boissons && sheets.Boissons.rows.length === 4, 'v2.5 : autoriser() crée l\'onglet Boissons pré-rempli');
+delete sheets.Boissons; ctx.CacheService.getScriptCache().remove('boissons');   // classeur d'avant la v2.5
+let bl = call('boissonsListe', {}, null, S2).r;
+ok(sheets.Boissons && sheets.Boissons.rows.length === 4 && bl.length === 3 && bl[0].n === 'Vins à la verse' && bl[0].p === 'pichet 25 cl · 6,50€ / 50 cl · 12€' && bl[1].p === '5€' && !bl[2].p, 'v2.5 : onglet Boissons créé et pré-rempli (3 lignes, dans l\'ordre)');
+ok(sheets.Journal.rows.some(l => l[2] === 'boissons_init'), 'v2.5 : pré-remplissage tracé au journal');
+ok(!call('boissonsListe', {}, J).ok, 'v2.5 : onglet Boissons réservé aux patrons');
+let rb = call('menuLire', { d: today }, J).r.bo;
+ok(rb && rb.t === 'SUGGESTIONS BOISSONS DU BISTROT' && rb.nt === 'Retrouvez la carte des boissons sous votre menu.' && rb.l.length === 3 && rb.l[2].n === '14 bières pression brassées près d\'ici', 'v2.5 : encadré envoyé à l\'écran Menu (titre, note, 3 lignes)');
+ok(call('boissonsEnregistrer', { i: bl[1].i, n: 'Badoit ou Montarcher 1 L', p: '5,50€', o: 2 }, null, S2).ok && call('menuLire', { d: today }, J).r.bo.l[1].p === '5,50€' && sheets.Journal.rows.some(l => l[2] === 'boissons_modif'), 'v2.5 : modification sans republier, tracée');
+call('boissonsEnregistrer', { n: 'Café', p: '2€' }, null, S2); call('boissonsEnregistrer', { n: 'Thé', p: '3€' }, null, S2);
+ok(!call('boissonsEnregistrer', { n: 'Sirop', p: '3€' }, null, S2).ok, 'v2.5 : 5 lignes au plus');
+const idCafe = call('boissonsListe', {}, null, S2).r.find(x => x.n === 'Café').i;
+ok(call('boissonsEnregistrer', { i: idCafe, n: 'Café', p: '2€', a: false }, null, S2).ok && call('menuLire', { d: today }, J).r.bo.l.length === 4 && call('boissonsListe', {}, null, S2).r.length === 5, 'v2.5 : « Retirer » sans effacer');
+ok(call('reglage', { k: 'boissons_note', v: '' }, null, S2).ok && call('menuLire', { d: today }, J).r.bo.nt === '', 'v2.5 : note vide = pas de note');
+ok(call('reglage', { k: 'boissons_actif', v: 'non' }, null, S2).ok && call('menuLire', { d: today }, J).r.bo === null, 'v2.5 : encadré désactivable');
+call('reglage', { k: 'boissons_actif', v: 'oui' }, null, S2); call('reglage', { k: 'boissons_note', v: 'Retrouvez la carte des boissons sous votre menu.' }, null, S2);
+ok(!call('menuPublic', {}).r.bo && !JSON.stringify(call('jour', { d: today }, J).r.mj || {}).includes('Badoit'), 'v2.5 : rien sur le site ni sur l\'écran du jour');
+ok(call('menuPublier', { d: today, m: menu, pdf: pdfMenu, confirme: true, bx: true }, J).ok && / encadré boissons retiré faute de place$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_republie').pop()[4]), 'v2.5 : « encadré retiré faute de place » noté au journal');
+const nbB = sheets.Boissons.rows.length; sheets.Boissons.rows.splice(1); ctx.CacheService.getScriptCache().remove('boissons');
+ok(call('boissonsListe', {}, null, S2).r.length === 0 && sheets.Boissons.rows.length === 1 && nbB === 6, 'v2.5 : onglet existant jamais ré-écrit');
+
 console.log('MOTEUR : ' + nbOk + ' contrôles OK');

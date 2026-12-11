@@ -1,13 +1,14 @@
 /* Gabarit du menu du jour – Le Bistrot de Sainté (bloc 6, mise en page B « Deux colonnes » retenue le 09/12/2026).
  * A4 portrait, fond crème, damier vert haut et bas, logo + « Formule du jour » + date, trait vert ;
  * colonne gauche : Entrées, Plats, Desserts (+ fromages du jour, faisselle, ligne d'incitation) ;
- * colonne droite : bloc vert « NOS FORMULES » puis « La carte » ; pied « CUISINE ET BIÈRE DU COIN · FAIT MAISON ».
+ * colonne droite : bloc vert « NOS FORMULES », « La carte », puis l'encadré doré « Suggestions boissons du bistrot » (v2.5) ;
+ * pied « CUISINE ET BIÈRE DU COIN · FAIT MAISON ».
  * Dessin sur un canvas (aucune bibliothèque externe), ajustement pour tenir sur une page, PDF d'une page et image verticale 1080 × 1920.
  * Unités : 794 × 1123 (A4 en px CSS) ; tout est calculé dans ces unités puis mis à l'échelle. */
 (function (racine) {
   'use strict';
   var L = 794, H = 1123;
-  var VERT = '#105E35', DESC = '#3E4F44', OR = '#A2762A', CREME = '#FCF8E4', CREME_LIGNE = 'rgba(252,248,228,0.35)';
+  var VERT = '#105E35', DESC = '#3E4F44', OR = '#A2762A', CREME = '#FCF8E4', CREME_LIGNE = 'rgba(252,248,228,0.35)', OR_LIGNE = 'rgba(162,118,46,0.4)';
   var POLICE = 'PoppinsMenu';
   var policesPretes = null, logo = null;
 
@@ -179,6 +180,52 @@
         y += 12 * e;
       });
     }
+    // Encadré « Suggestions boissons du bistrot » (v2.5) : cadre doré fin sous La carte (maquette B, planche Colonnes du 11/12/2026)
+    var bo = menu.boissons;
+    if (bo && bo.l && bo.l.length) {
+      y += carte.length ? 10 * e : 0;
+      var yB = y, pad = 16, xI = xD + pad, lgI = lgD - 2 * pad;
+      y += 14 * e;
+      var zTi = 11.5 * f;
+      police(ctx, 'normal', 700, zTi, 0.16);
+      couper(ctx, bo.t, lgI).forEach(function (l) { texte(l, xI, y + zTi * 1.3 / 2, 'normal', 700, zTi, OR, 'left', 0.16); y += zTi * 1.3; });
+      y += 10 * e;
+      bo.l.forEach(function (b) {
+        var zN = 15 * f, zP = 13 * f, prix = String(b.p || '').trim();
+        var court = prix && prix.indexOf('/') < 0 && mesure(prix, 'normal', 700, zN) <= lgI * 0.4;
+        var lp = court ? mesure(prix, 'normal', 700, zN) + 8 : 0;
+        y += para(b.n, xI, y, lgI - lp, 'normal', 700, zN, 1.25, VERT);
+        if (court) texte(prix, xI + lgI, y - zN * 1.25 / 2, 'normal', 700, zN, VERT, 'right');
+        if (b.d) y += para(b.d, xI, y, lgI, 'italic', 400, 12.5 * f, 1.35, DESC);
+        if (prix && !court) {
+          // Prix long : sur sa propre ligne sous le détail ; « libellé · montant » (montant en gras), parties séparées par « / »
+          y += 3;
+          var parts = prix.split(/\s*\/\s*/).filter(Boolean);
+          var morceaux = parts.map(function (pt) {
+            var i = pt.lastIndexOf(' · ');
+            return i > 0 ? [pt.slice(0, i + 3), pt.slice(i + 3)] : (/\d/.test(pt) ? ['', pt] : [pt, '']);
+          });
+          var larg = function (m) { return mesure(m[0], 'normal', 400, zP) + mesure(m[1], 'normal', 700, zP); };
+          var ecrire = function (m, x, yy, aDroite) {
+            var w = larg(m), x0 = aDroite ? x - w : x;
+            if (m[0]) texte(m[0], x0, yy, 'normal', 400, zP, VERT);
+            if (m[1]) texte(m[1], x0 + mesure(m[0], 'normal', 400, zP), yy, 'normal', 700, zP, VERT);
+          };
+          var hP = zP * 1.3;
+          if (morceaux.length === 2 && larg(morceaux[0]) + larg(morceaux[1]) + 8 <= lgI) {
+            ecrire(morceaux[0], xI, y + hP / 2, false); ecrire(morceaux[1], xI + lgI, y + hP / 2, true); y += hP;
+          } else morceaux.forEach(function (m) { ecrire(m, xI, y + hP / 2, false); y += hP; });
+        }
+        y += 10 * e;
+      });
+      if (bo.nt) {
+        rect(xI, y, lgI, 1, OR_LIGNE);
+        y += 1 + 7 * e;
+        y += para(bo.nt, xI, y, lgI, 'italic', 400, 11.5 * f, 1.3, OR);
+      } else y -= 10 * e;
+      y += 12 * e;
+      ops.push({ k: 'cadre', x: xD, y: yB, w: lgD, h: y - yB, c: OR, rad: 8 });
+    }
     var basD = y;
 
     // Pied de page
@@ -188,9 +235,17 @@
 
   /**
    * Cherche la mise en page qui tient sur la page : d'abord les espaces (resserrés ou aérés), puis la taille du texte,
-   * jusqu'à 85 % (minimum lisible). Renvoie { ops, e, f, tient }.
+   * jusqu'à 85 % (minimum lisible). Si le menu ne tient pas avec l'encadré boissons, on le retire avant de renoncer (v2.5) :
+   * sansBoissons = true. Renvoie { ops, e, f, tient, sansBoissons }.
    */
   function ajuster(ctx, menu) {
+    var r = ajuster1(ctx, menu);
+    if (r.tient || !menu.boissons) return r;
+    var r2 = ajuster1(ctx, Object.assign({}, menu, { boissons: null }));
+    if (r2.tient) r2.sansBoissons = true;
+    return r2.tient ? r2 : r;
+  }
+  function ajuster1(ctx, menu) {
     var bas = H - 24 - 10 - 13 * 1.3 - 24, e, f, r;
     // 1. Espaces seuls, taille normale (au plus un peu plus aéré que la maquette)
     for (e = 1.6; e >= 0.5; e -= 0.05) { r = composer(ctx, menu, e, 1); if (r.hauteur <= bas) return { ops: r.ops, e: e, f: 1, tient: true }; }
@@ -232,6 +287,9 @@
         ctx.fillStyle = o.c;
         if (o.rad) { rectArrondi(ctx, o.x * k, dy + o.y * k, o.w * k, o.h * k, o.rad * k); ctx.fill(); }
         else ctx.fillRect(o.x * k, dy + o.y * k, o.w * k, o.h * k);
+      } else if (o.k === 'cadre') {
+        ctx.strokeStyle = o.c; ctx.lineWidth = 1.5 * k;
+        rectArrondi(ctx, (o.x + 0.75) * k, dy + (o.y + 0.75) * k, (o.w - 1.5) * k, (o.h - 1.5) * k, o.rad * k); ctx.stroke();
       } else if (o.k === 'pill') {
         ctx.strokeStyle = o.c; ctx.lineWidth = 1.5 * k;
         rectArrondi(ctx, o.x * k, dy + o.y * k, o.w * k, o.h * k, Math.min(10, o.h / 2) * k); ctx.stroke();
@@ -292,7 +350,7 @@
       var mise = dessiner(c, menu, 1654);
       return canvasVersJpeg(c, 0.9).then(function (jpeg) {
         var pdf = pdfDepuisJpeg(jpeg, c.width, c.height);
-        return { octets: pdf, base64: base64(pdf), tient: mise.tient, depassement: mise.depassement || 0 };
+        return { octets: pdf, base64: base64(pdf), tient: mise.tient, depassement: mise.depassement || 0, sansBoissons: !!mise.sansBoissons };
       });
     });
   }

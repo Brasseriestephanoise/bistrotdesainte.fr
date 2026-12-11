@@ -51,6 +51,21 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Plat enregistré'); pg.wait_for_timeout(1200)
     res['carte ajout'] = pg.evaluate("[...document.querySelectorAll('input')].some(i => i.value === 'Croque du Bistrot')")
     pg.screenshot(path='patron-carte.png', full_page=True)
+    # Patron : onglet Boissons du midi (v2.5)
+    pg.goto('http://127.0.0.1:8090/#/patron/boissons'); pg.wait_for_selector('text=Boissons du midi (encadré du PDF)')
+    res['boissons lignes'] = pg.evaluate("[...document.querySelectorAll('input')].filter(i => i.placeholder !== 'Ordre' && i.type !== 'number').map(i => i.value).filter(Boolean)")
+    pg.screenshot(path='patron-boissons.png', full_page=True)
+    # Ajustement : l'encadré est retiré avant de refuser la publication
+    res['ajustement'] = pg.evaluate('''() => window.BDSMenu.chargerPolices().then(async () => {
+      const bo = { t: 'SUGGESTIONS BOISSONS DU BISTROT', nt: 'Retrouvez la carte des boissons sous votre menu.', l: [{ n: 'Vins à la verse', d: 'Viognier (blanc) ou Côtes du Forez de Stéphanie Guillot (rouge)', p: 'pichet 25 cl · 6,50€ / 50 cl · 12€' }, { n: 'Badoit ou Montarcher 1 L', p: '5€' }, { n: '14 bières pression brassées près d\\'ici', d: 'La Brasserie Stéphanoise et La Part des Autres. Demandez la bière du moment !' }] };
+      const out = [];
+      for (let n = 0; n < 40; n++) {
+        const carte = Array.from({ length: n }, (_, i) => ({ n: 'Plat de la carte ' + i, d: 'une description assez longue pour prendre deux lignes dans la colonne de droite du menu', p: '13' }));
+        const m = { date: '2026-12-11', prix: { complete: 20, deux: 17, plat: 14 }, e: [{ n: 'Entrée' }], p: [{ n: 'Plat' }], s: [{ n: 'Dessert' }], fro: {}, carte, boissons: bo };
+        const r = await window.BDSMenu.tient(m); out.push((r.tient ? 'T' : 'N') + (r.sansBoissons ? 'x' : ''));
+      }
+      return out.join(' ');
+    })''')
     # Page Le midi (essai)
     for nom, vp in [('ordi', {'width':1180,'height':820}), ('mobile', {'width':390,'height':844})]:
         pg.set_viewport_size(vp); t0 = time.time()

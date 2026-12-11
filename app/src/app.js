@@ -581,7 +581,7 @@
     var page = el('div', { class: 'page' });
     app.appendChild(page);
     if (!S.session) return connexion(page);
-    var tabs = [['appareils', 'Appareils'], ['patrons', 'Patrons'], ['reglages', 'Réglages'], ['carte', 'La carte'], ['sauvegardes', 'Sauvegardes'], ['donnees', 'Données personnelles']];
+    var tabs = [['appareils', 'Appareils'], ['patrons', 'Patrons'], ['reglages', 'Réglages'], ['carte', 'La carte'], ['boissons', 'Boissons du midi'], ['sauvegardes', 'Sauvegardes'], ['donnees', 'Données personnelles']];
     onglet = onglet || 'appareils';
     page.appendChild(el('div', { class: 'onglets' }, tabs.map(function (t) {
       return el('button', { class: 'puce' + (t[0] === onglet ? ' on' : ''), text: t[1], onclick: function () { aller('#/patron/' + t[0]); } });
@@ -591,7 +591,7 @@
     page.appendChild(el('p', { class: 'aide', text: 'Connecté : ' + S.session.email }));
     var zone = el('div', { class: 'panneau' }, el('div', { class: 'squelette', text: 'Chargement…' }));
     page.appendChild(zone);
-    ({ appareils: ongAppareils, patrons: ongPatrons, reglages: ongReglages, carte: ongCarte, sauvegardes: ongSauvegardes, donnees: ongDonnees }[onglet] || ongAppareils)(zone);
+    ({ appareils: ongAppareils, patrons: ongPatrons, reglages: ongReglages, carte: ongCarte, boissons: ongBoissons, sauvegardes: ongSauvegardes, donnees: ongDonnees }[onglet] || ongAppareils)(zone);
   }
 
   function connexion(page) {
@@ -1010,7 +1010,8 @@
     var auj = aujourdhui();
     return { date: MS.d, prix: r.prix || {}, e: MS.m.e.filter(function (x) { return x.n; }), p: MS.m.p.filter(function (x) { return x.n; }), s: MS.m.s.filter(function (x) { return x.n; }),
       fr: (MS.m.fr || []).slice(0, (r.fro || {}).nb || 0).filter(Boolean), fro: r.fro || {},
-      carte: (r.carte || []).filter(function (c) { return !(MS.d === auj && c.r); }).map(function (c) { return { n: c.n, d: (c.j && MS.m.cj && MS.m.cj[c.i] && MS.m.cj[c.i].trim()) || c.d, p: c.p }; }) };
+      carte: (r.carte || []).filter(function (c) { return !(MS.d === auj && c.r); }).map(function (c) { return { n: c.n, d: (c.j && MS.m.cj && MS.m.cj[c.i] && MS.m.cj[c.i].trim()) || c.d, p: c.p }; }),
+      boissons: r.bo || null };
   }
 
   function apercuMenu() {
@@ -1022,7 +1023,7 @@
     var menu = menuPourGabarit();
     window.BDSMenu.chargerPolices().then(function () {
       var mise = window.BDSMenu.dessiner(cv, menu, 1190);
-      info.textContent = mise.tient ? (mise.f < 1 ? 'Le texte a été un peu réduit pour tenir sur une page.' : 'Le menu tient sur une page.') : 'Le menu ne tient pas sur une page : raccourcissez des descriptions ou retirez un choix avant de publier.';
+      info.textContent = mise.tient ? (mise.sansBoissons ? 'Encadré boissons retiré faute de place (le reste du menu tient sur une page).' : mise.f < 1 ? 'Le texte a été un peu réduit pour tenir sur une page.' : 'Le menu tient sur une page.') : 'Le menu ne tient pas sur une page : raccourcissez des descriptions ou retirez un choix avant de publier.';
       info.className = mise.tient ? 'aide' : 'msg-err';
       liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Télécharger le PDF', onclick: function () {
         window.BDSMenu.versPdf(menu).then(function (x) { telecharger(new Blob([x.octets], { type: 'application/pdf' }), 'menu-du-jour-' + MS.d + '.pdf'); });
@@ -1049,6 +1050,7 @@
         'Le menu du ' + libDate(MS.d) + ' sera affiché sur la page « Le midi » du site' + (MS.d === auj ? ' tout de suite.' : MS.d > auj ? ', à partir de ce jour-là.' : '.'),
         'Le PDF sera envoyé à la boîte mail du bistrot pour l\'impression' + (republication ? ', avec « (corrigé) » dans l\'objet.' : '.'),
         'Aucun mail n\'est envoyé aux clients.'];
+      if (mise.sansBoissons) lignes.push('Encadré boissons retiré faute de place : le menu ne tenait pas sur une page avec lui.');
       if (MS.d < auj) lignes.unshift('Attention : cette date est passée.');
       confirmer(republication ? 'Republier le menu corrigé ?' : 'Publier le menu ?', lignes, republication ? 'Republier' : 'Publier').then(function (ok) {
         if (!ok) return;
@@ -1059,7 +1061,8 @@
           majStatutMenu('Publication en cours… (envoi)');
           // Retire de la file un brouillon en attente : la publication enregistre le même menu.
           fileEcrire(fileLire().filter(function (o) { return !(o.a === 'menuEnregistrer' && o.p.d === d); }));
-          return appel('menuPublier', { d: d, m: m, pdf: pdf.base64, confirme: true });
+          var q = { d: d, m: m, pdf: pdf.base64, confirme: true }; if (pdf.sansBoissons) q.bx = true;
+          return appel('menuPublier', q);
         }).then(function (res) {
           lsDel('menubrouillon:' + d);
           toast((res.corrige ? 'Menu corrigé et republié' : 'Menu publié') + (res.mail ? ' ; PDF envoyé pour l\'impression.' : '.'), 6000);
@@ -1115,6 +1118,32 @@
             el('button', { class: 'act', text: c.i ? 'Enregistrer' : 'Ajouter', onclick: function () { envoyer(c.i ? c.a : true); } }),
             c.i ? (c.a ? el('button', { class: 'act rouge', text: 'Retirer', onclick: function () {
               confirmer('Retirer « ' + c.n + ' » de la carte ?', ['Le plat n\'apparaîtra plus sur le PDF du menu du jour. Il reste enregistré : « Remettre » le fait revenir.'], 'Retirer').then(function (ok) { if (ok) envoyer(false); });
+            } }) : el('button', { class: 'act', text: 'Remettre', onclick: function () { envoyer(true); } })) : null)));
+      });
+    }).catch(erreurDans(zone));
+  }
+
+  /* ---------- Patron : boissons du midi (encadré du PDF, v2.5) ---------- */
+  function ongBoissons(zone) {
+    appel('boissonsListe', {}).then(function (liste) {
+      vider(zone);
+      zone.appendChild(el('h3', { text: 'Boissons du midi (encadré du PDF)' }));
+      zone.appendChild(el('p', { class: 'aide', text: 'Lignes de l\'encadré « Suggestions boissons du bistrot », sous La carte sur le PDF du menu et l\'image story (pas sur le site ni sur l\'écran du jour). 5 lignes au plus. Prix en texte libre : « 5€ », ou un prix long sur sa propre ligne, par exemple « pichet 25 cl · 6,50€ / 50 cl · 12€ ». « Retirer » enlève la ligne sans l\'effacer. Titre, note du bas et marche/arrêt de l\'encadré : onglet Réglages (boissons_titre, boissons_note, boissons_actif). Si le menu ne tient pas sur une page, l\'encadré est retiré automatiquement.' }));
+      liste.concat([{ i: '', n: '', d: '', p: '', a: true, o: 0 }]).forEach(function (b) {
+        var n = el('input', { value: b.n, placeholder: b.i ? '' : 'Nouvelle ligne (ex. Café gourmand)', maxlength: '60' });
+        var dd = el('input', { value: b.d, placeholder: 'Détail (facultatif)', maxlength: '140' });
+        var p = el('input', { value: b.p, placeholder: 'Prix (facultatif)', maxlength: '50', style: 'max-width:280px' });
+        var o = el('input', { value: String(b.o || ''), type: 'number', placeholder: 'Ordre', style: 'max-width:90px' });
+        function envoyer(actif) {
+          appel('boissonsEnregistrer', { i: b.i, n: n.value, d: dd.value, p: p.value, o: Number(o.value) || 0, a: actif }).then(function () {
+            toast(actif === false ? 'Ligne retirée de l\'encadré' : 'Ligne enregistrée'); ongBoissons(zone);
+          }).catch(function (e) { toast(e.message, 5000); });
+        }
+        zone.appendChild(el('div', { class: 'ligne', style: 'display:block;opacity:' + (b.a ? 1 : 0.55) },
+          el('div', { class: 'rang' }, n, dd), el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center' }, p, o,
+            el('button', { class: 'act', text: b.i ? 'Enregistrer' : 'Ajouter', onclick: function () { envoyer(b.i ? b.a : true); } }),
+            b.i ? (b.a ? el('button', { class: 'act rouge', text: 'Retirer', onclick: function () {
+              confirmer('Retirer « ' + b.n + ' » de l\'encadré ?', ['La ligne n\'apparaîtra plus sur le PDF du menu. Elle reste enregistrée : « Remettre » la fait revenir.'], 'Retirer').then(function (ok) { if (ok) envoyer(false); });
             } }) : el('button', { class: 'act', text: 'Remettre', onclick: function () { envoyer(true); } })) : null)));
       });
     }).catch(erreurDans(zone));
