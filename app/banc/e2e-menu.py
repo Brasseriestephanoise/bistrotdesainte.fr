@@ -55,6 +55,10 @@ with sync_playwright() as p:
     pg.goto('http://127.0.0.1:8090/#/patron/boissons'); pg.wait_for_selector('text=Boissons du midi (encadré du PDF)')
     res['boissons lignes'] = pg.evaluate("[...document.querySelectorAll('input')].filter(i => i.placeholder !== 'Ordre' && i.type !== 'number').map(i => i.value).filter(Boolean)")
     pg.screenshot(path='patron-boissons.png', full_page=True)
+    # v2.5.1 : un nom long coché « Végé » revient à la ligne (il débordait sur la colonne de droite)
+    res['végé long : lignes'] = pg.evaluate('''() => window.BDSMenu.chargerPolices().then(() => { const c = document.createElement('canvas');
+      const mise = window.BDSMenu.dessiner(c, { date: '2026-12-11', prix: {}, e: [{ n: 'TEST VEGE canard laquérôtie à la tomate et au poivron', v: 1 }], p: [], s: [], fro: {}, carte: [] }, 794);
+      return mise.ops.filter(o => o.k === 't' && /canard|poivron/.test(o.t)).length; })''')
     # Ajustement : l'encadré est retiré avant de refuser la publication
     res['ajustement'] = pg.evaluate('''() => window.BDSMenu.chargerPolices().then(async () => {
       const bo = { t: 'SUGGESTIONS BOISSONS DU BISTROT', nt: 'Retrouvez la carte des boissons sous votre menu.', l: [{ n: 'Vins à la verse', d: 'Viognier (blanc) ou Côtes du Forez de Stéphanie Guillot (rouge)', p: 'pichet 25 cl · 6,50€ / 50 cl · 12€' }, { n: 'Badoit ou Montarcher 1 L', p: '5€' }, { n: '14 bières pression brassées près d\\'ici', d: 'La Brasserie Stéphanoise et La Part des Autres. Demandez la bière du moment !' }] };

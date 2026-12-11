@@ -107,8 +107,9 @@
       var zN = 19 * f, zD = 15 * f, xT = xG + 34, larg = lgG - 34;
       if (!premier) texte('ou', xG, y + zN * 1.25 / 2 + 1, 'normal', 700, 12 * f, OR);
       // Nom (coupé si besoin) + étiquette VÉGÉ après le dernier mot
-      police(ctx, 'normal', 700, zN);
+      // Largeur de l'étiquette d'abord : la mesure change la police du contexte (v2.5.1 : le nom d'un plat végé ne revenait plus à la ligne)
       var etiq = it.v ? mesure('VÉGÉ', 'normal', 700, 9 * f, 0.08) + 14 * f + 6 : 0;
+      police(ctx, 'normal', 700, zN);
       var lignes = couper(ctx, it.n, larg - etiq);
       lignes.forEach(function (l, i) {
         var ym = y + i * zN * 1.25 + zN * 1.25 / 2;
