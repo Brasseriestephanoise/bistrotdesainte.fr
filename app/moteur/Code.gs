@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.6';
+const VERSION = 'v2.6.1';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -163,7 +163,7 @@ function nuit() {
   ];
   const echecs = [];
   etapes.forEach(function (et) {
-    try { et[1](); } catch (err) { echecs.push(et[0] + ' : ' + (err && err.message ? err.message : err)); console.error(err); }
+    try { et[1](); } catch (err) { echecs.push(et[0] + ' : ' + masquer_(err && err.message ? err.message : err)); console.error(masquer_(err && err.stack ? err.stack : err)); }
   });
   journal_('nuit', 'tache_nuit', '', echecs.length ? 'ÉCHEC ' + echecs.join(' | ') : 'ok');
   if (echecs.length) {
@@ -511,7 +511,7 @@ function actMenuPublier_(p, ctx) {
       false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
     res.mail = true;
   } catch (e) {
-    console.error(e);
+    console.error(masquer_(e && e.stack ? e.stack : e));
     res.avertissement = 'Le menu est en ligne, mais le PDF n\'a pas pu être envoyé par mail. Réessayez « Publier » dans un moment.';
   }
   return res;
@@ -1211,8 +1211,16 @@ function recalculerTousLesJours_() {
  * - TEST : Facebook toujours en simulation, numéro de page ignoré ; une clé est refusée si /me n'est pas l'utilisateur attendu.
  */
 const GRAPH_ = 'https://graph.facebook.com/v26.0';
-const META_AUTORISEES_ = ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_show_list', 'pages_manage_posts'];
-const META_TOLEREES_ = ['business_management', 'ads_read'];   // seulement si Meta refuse sans (B2) : signalées, pas d'alerte
+/**
+ * Liste fermée des autorisations Meta, propre à chaque environnement (B2 ; audit Sécurité du 22/12, constat 1).
+ * TEST : Instagram seulement. Toute autorisation pages_* ou « tolérée » fait refuser la clé (et alerte la nuit) :
+ * la clé PROD, qui a forcément pages_manage_posts, ne peut donc jamais entrer dans TEST, quels que soient les réglages.
+ * PROD : tolérées = seulement si Meta refuse sans (B2) ; signalées au journal, pas d'alerte.
+ */
+const META_LISTES_ = {
+  test: { autorisees: ['instagram_basic', 'instagram_content_publish'], tolerees: [] },
+  prod: { autorisees: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_show_list', 'pages_manage_posts'], tolerees: ['business_management', 'ads_read'] }
+};
 const STORY_NOMS_ = { ig: 'Instagram', fb: 'Facebook' };
 const STORY_DUREE_LIEN_ = 600;          // lien signé : 10 minutes
 const STORY_IMG_MAX_ = 8 * 1024 * 1024;
@@ -1231,6 +1239,15 @@ function cleMeta_() { return secret_(PropertiesService.getUserProperties().getPr
 function envStory_() { return prop_('ENV') === 'prod' ? 'prod' : 'test'; }
 function pageAttendue_(g) { return envStory_() === 'prod' ? String(g.meta_page_id || '').trim() : ''; }   // B12 : vide en TEST
 function igAttendu_(g) { return String(g.meta_ig_id || '').trim(); }
+function listeMeta_() { return META_LISTES_[envStory_()]; }
+/** Seule adresse d'image acceptée pour un conteneur Instagram : lien signé de notre bucket, préfixe de l'environnement (constat 4). */
+function lienImageAutorise_(g, url) {
+  const bucket = String(g.gcs_bucket || '').trim();
+  if (!/^[a-z0-9][a-z0-9._\-]{2,62}$/.test(bucket)) return false;
+  const debut = 'https://storage.googleapis.com/' + bucket + '/' + envStory_() + '/';
+  const u = String(url || '');
+  return u.indexOf(debut) === 0 && /^[a-z0-9]{32}\.jpg\?X-Goog-Algorithm=GOOG4-RSA-SHA256&[A-Za-z0-9%&=._\-]+$/.test(u.slice(debut.length));
+}
 
 /* ---------- Liste fermée des appels Meta (B14) ---------- */
 function metaAutorise_(methode, chemin, params) {
@@ -1239,8 +1256,10 @@ function metaAutorise_(methode, chemin, params) {
   const seulement = function (liste) { return cles.every(function (k) { return liste.indexOf(k) >= 0; }); };
   const lecture = methode === 'get' && seulement(['fields', 'limit', 'since']);
   let ok = false;
-  if (methode === 'get' && ['/me', '/me/permissions', '/me/accounts'].indexOf(chemin) >= 0) ok = lecture;
-  else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/media') ok = methode === 'post' && p.media_type === 'STORIES' && /^https:\/\//.test(p.image_url || '') && seulement(['media_type', 'image_url']);
+  if (methode === 'get' && chemin === '/me') ok = seulement(['fields']) && p.fields === 'id';
+  else if (methode === 'get' && chemin === '/me/permissions') ok = cles.length === 0;
+  else if (methode === 'get' && chemin === '/me/accounts') ok = seulement(['fields']) && p.fields === 'id,instagram_business_account';   // jamais access_token par cette voie
+  else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/media') ok = methode === 'post' && p.media_type === 'STORIES' && lienImageAutorise_(g, p.image_url) && seulement(['media_type', 'image_url']);
   else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/media_publish') ok = methode === 'post' && /^\d+$/.test(String(p.creation_id || '')) && seulement(['creation_id']);
   else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/content_publishing_limit') ok = lecture;
   else if (/^\d+$/.test(page) && chemin === '/' + page) ok = lecture && p.fields === 'access_token';
@@ -1395,7 +1414,7 @@ function rangerImageStory_(d, version, octets, ancien) {
 
 function lireOctets_(id) {
   const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media',
-    { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    { headers: { Authorization: 'Bearer ' + secret_(ScriptApp.getOAuthToken()) }, muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) throw new Error('image de la story illisible (' + r.getResponseCode() + ')');
   return r.getContent();
 }
@@ -1568,6 +1587,7 @@ function libelleEtat_(r) { return { reussi: 'publiée', simule: 'aurait publié'
 /** Message court pour l'écran et le journal, sans aucun texte brut de Meta ni jeton. */
 function messageStory_(e) {
   if (e && e.utilisateur) return e.message;
+  if (e && e.detail) return e.detail;
   if (e && e.meta) return (e.incertain ? 'réponse de Meta incomplète' : 'refus de Meta') + ' (code ' + (e.meta.code || e.meta.http) + (e.meta.sous ? '/' + e.meta.sous : '') + ')';
   return masquer_(e && e.message ? e.message : String(e)).slice(0, 140);
 }
@@ -1663,6 +1683,7 @@ function storyFacebook_(row, g, octets) {
   if (!jp) throw err_('Meta n\'a pas donné l\'accès à la page');
   try {
     let photo = row.photo_id && minutesDepuis_(row.photo_le) < 23 * 60 ? row.photo_id : '';
+    const reprise = !!photo;   // photo d'un essai précédent : Meta la refuse si elle a déjà servi à une story
     if (photo && row.avant === 'incertain') {
       const vu = storyFacebookVue_(page, jp, photo);
       if (vu) return { etat: 'reussi', id: vu, detail: 'story retrouvée sur la page (vérification)' };
@@ -1675,11 +1696,25 @@ function storyFacebook_(row, g, octets) {
     }
     let r;
     try { r = metaAppel_('post', '/' + page + '/photo_stories', { photo_id: photo }, jp); }
-    catch (e) { if (e.incertain) e.message = 'réponse incomplète'; throw e; }
+    catch (e) {
+      if (e.incertain) e.message = 'réponse incomplète';
+      else if (reprise && e.meta && !codeAccesMeta_(e.meta.code)) {
+        // Constat 3 : photo réutilisée refusée = très probablement déjà publiée (Meta refuse une photo déjà utilisée).
+        const x = new Error('photo déjà utilisée');
+        x.incertain = true;
+        x.detail = 'incertain — probablement déjà publiée (Meta refuse la photo déjà utilisée, code ' + (e.meta.code || e.meta.http) + (e.meta.sous ? '/' + e.meta.sous : '') + ') : vérifiez sur la page Facebook';
+        journal_('story', 'story_fb_photo_deja_utilisee', String(photo), 'code d\'erreur exact de Meta : HTTP ' + e.meta.http + ', code ' + (e.meta.code || '-') + ', sous-code ' + (e.meta.sous || '-'));
+        throw x;
+      }
+      throw e;
+    }
     if (!r || r.success !== true) { const x = new Error('réponse de Facebook incomplète'); x.incertain = true; throw x; }
     return { etat: 'reussi', id: String(r.post_id || '') };
   } finally { jp = null; }
 }
+
+/** Codes Meta d'accès ou de limite (clé, autorisation, cadence) : ceux-là restent un « échec », jamais « déjà publiée ». */
+function codeAccesMeta_(c) { return c === 190 || c === 102 || c === 10 || c === 4 || c === 17 || c === 32 || c === 368 || c === 613 || (c >= 200 && c < 300); }
 
 /** Vérification d'un statut « incertain » : la story est-elle apparue sur la page depuis l'essai ? */
 function storyFacebookVue_(page, jp, photo) {
@@ -1759,7 +1794,7 @@ function actMetaCle_(p, ctx) {
   const c = controleMeta_(cle, g);
   if (c.hors.length || c.perimetre) {
     journal_(ctx.qui, 'meta_cle_refusee', '', (c.hors.length ? 'autorisations hors liste : ' + c.hors.join(', ') : '') + (c.perimetre ? ' ' + c.perimetre : ''));
-    throw err_('Clé refusée : ' + (c.hors.length ? 'elle a des autorisations hors de la liste fermée (' + c.hors.join(', ') + ')' : c.perimetre) + '. Rien n\'est enregistré.');
+    throw err_('Clé refusée : ' + (c.hors.length ? 'elle a des autorisations hors de la liste fermée de ' + envStory_().toUpperCase() + ' (' + c.hors.join(', ') + ')' : c.perimetre) + '. Rien n\'est enregistré.');
   }
   const up = PropertiesService.getUserProperties();
   up.setProperty('META_CLE', cle);
@@ -1777,12 +1812,13 @@ function actMetaDeconnecter_(p, ctx) {
   return actMetaEtat_();
 }
 
-/** C1 + périmètre (B2) : autorisations dans la liste fermée ; la clé ne voit que la page attendue (aucune en TEST) et le compte Instagram attendu. */
+/** C1 + périmètre (B2) : autorisations dans la liste fermée de l'environnement ; la clé ne voit que la page attendue (aucune en TEST) et le compte Instagram attendu. */
 function controleMeta_(cle, g) {
   const perms = metaAppel_('get', '/me/permissions', {}, cle);
   const accordees = (perms.data || []).filter(function (x) { return x.status === 'granted'; }).map(function (x) { return String(x.permission); });
-  const hors = accordees.filter(function (x) { return META_AUTORISEES_.indexOf(x) < 0 && META_TOLEREES_.indexOf(x) < 0; });
-  const tolerees = accordees.filter(function (x) { return META_TOLEREES_.indexOf(x) >= 0; });
+  const L = listeMeta_();
+  const hors = accordees.filter(function (x) { return L.autorisees.indexOf(x) < 0 && L.tolerees.indexOf(x) < 0; });
+  const tolerees = accordees.filter(function (x) { return L.tolerees.indexOf(x) >= 0; });
   const page = pageAttendue_(g), ig = igAttendu_(g);
   // Sans pages_show_list la clé ne peut pas lister de page : rien à compter (noté au journal).
   const listable = accordees.indexOf('pages_show_list') >= 0;
@@ -1798,9 +1834,22 @@ function controleMeta_(cle, g) {
 /** Nuit : C1 (autorisations), périmètre, C2 (clé à changer), bucket vide, images anciennes. */
 function controlesStoryNuit_() {
   const g = reglages_(), cle = cleMeta_(), env = envStory_();
+  // Constat 5 : clé absente alors qu'un réseau publierait pour de vrai (souvent : tâche de nuit ou autoriser() lancés avec un autre compte que contact@bbvpro.fr).
+  if (!cle && storyReseaux_(g).some(function (x) { return !x.sim; })) {
+    journal_('nuit', 'meta_controle', '', 'contrôle Meta impossible : pas de clé');
+    alerte_('meta_pas_de_cle', 'Story du menu : contrôle Meta impossible (pas de clé)', 'Bonjour,\n\nLe contrôle de cette nuit n\'a pas trouvé de clé Meta, alors qu\'un réseau est actif hors simulation. Les contrôles des autorisations, du périmètre et de l\'âge de la clé n\'ont pas pu se faire, et les stories ne peuvent pas être publiées.\n\nCauses possibles : la tâche de nuit tourne sous un autre compte que contact@bbvpro.fr (autoriser() relancé avec un autre compte : le relancer avec contact@bbvpro.fr), ou la clé a été déconnectée.\nCompte qui exécute la tâche : ' + Session.getEffectiveUser().getEmail() + '.\n\nLe module de réservation (' + env + ')');
+  }
   if (cle) {
     let c = null;
-    try { c = controleMeta_(cle, g); }
+    try {
+      // Constat 1 : la clé est-elle toujours celle de l'utilisateur système attendu ?
+      const moi = metaAppel_('get', '/me', { fields: 'id' }, cle);
+      if (String(moi.id) !== String(g.meta_utilisateur || '').trim()) {
+        alerte_('meta_utilisateur', 'Story du menu : la clé Meta n\'est pas celle de l\'utilisateur attendu', 'Bonjour,\n\nLe contrôle de cette nuit montre que la clé enregistrée n\'appartient pas à l\'utilisateur système attendu pour ' + env.toUpperCase() + ' (réglage meta_utilisateur).\n\nÀ faire : « Déconnecter » dans l\'écran Instagram, vérifier le réglage meta_utilisateur, coller la bonne clé, et prévenir Sécurité.\n\nLe module de réservation (' + env + ')');
+        journal_('nuit', 'meta_controle', '', 'ANOMALIE : /me ne renvoie pas meta_utilisateur');
+      }
+      c = controleMeta_(cle, g);
+    }
     catch (e) {
       if (e.meta && (e.meta.code === 190 || e.meta.http === 401)) alerte_('meta_cle', 'Story du menu : la clé Meta ne fonctionne plus', 'Bonjour,\n\nLe contrôle de cette nuit montre que Meta refuse la clé enregistrée (révoquée ou expirée). Un patron doit coller une nouvelle clé dans l\'écran Instagram.\n\nLe module de réservation (' + env + ')');
       else throw new Error('contrôle Meta impossible : ' + messageStory_(e));
@@ -1896,7 +1945,7 @@ function listerSauvegardes_() {
 
 function lireFichier_(id) {
   const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media',
-    { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    { headers: { Authorization: 'Bearer ' + secret_(ScriptApp.getOAuthToken()) }, muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) throw new Error('lecture du fichier impossible (' + r.getResponseCode() + ')');
   return r.getContentText('UTF-8');
 }
@@ -2155,7 +2204,7 @@ function ecrireResa_(r) {
 /** Journal des actions : heure, qui (patron ou appareil), action, réservation, détail. */
 function journal_(qui, action, id, detail) {
   try { ajouterLigne_(T.JOURNAL, { horodatage: maintenant_(), qui: masquer_(qui || ''), action: action, id: masquer_(id || ''), detail: masquer_(detail || '') }); }
-  catch (e) { console.error('Journal : ' + e); }
+  catch (e) { console.error('Journal : ' + masquer_(e)); }
 }
 
 function ajouterLigne_(nom, o) {

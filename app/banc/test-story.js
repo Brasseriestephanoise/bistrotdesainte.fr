@@ -1,4 +1,4 @@
-// Banc d'essai du bloc 7 (v2.6) : story Instagram + Facebook. Faux Meta, faux IAM Credentials, faux Cloud Storage.
+// Banc d'essai du bloc 7 (v2.6, v2.6.1) : story Instagram + Facebook. Faux Meta, faux IAM Credentials, faux Cloud Storage.
 // Vérifie en priorité les points de Sécurité : B4 (aucun jeton nulle part), B7 (unicité, photo_id réutilisé, incertain),
 // B12 (TEST : Facebook forcé en simulation, clé d'un autre utilisateur refusée), B14 (liste fermée des appels Meta), B2 (périmètre).
 const assert = require('assert');
@@ -156,9 +156,19 @@ ok(/ressemble pas/.test(call('metaCle', { cle: 'abc' }, null, S).m), 'texte qui 
 scenario = { moi: USER_PROD };
 ok(/pas celle de l'utilisateur système attendu pour TEST/.test(call('metaCle', { cle: CLE_PROD }, null, S).m) && !B.userProps.META_CLE, 'B12 : clé d\'un autre utilisateur système (PROD) refusée en TEST');
 scenario = { moi: USER_TEST, perms: ['instagram_basic', 'instagram_content_publish', 'pages_manage_metadata'] };
-ok(/hors de la liste fermée \(pages_manage_metadata\)/.test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'B2 : clé avec une autorisation hors liste refusée');
+ok(/hors de la liste fermée de TEST \(pages_manage_metadata\)/.test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'B2 : clé avec une autorisation hors liste refusée');
 scenario = { moi: USER_TEST, perms: ['instagram_basic', 'instagram_content_publish', 'pages_show_list'], pages: [{ id: PAGE }] };
-ok(/voit 1 page/.test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'B2/B12 : en TEST, une clé qui voit une page Facebook est refusée');
+ok(/liste fermée de TEST \(pages_show_list\)/.test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'B2/B12 : en TEST, une clé avec pages_show_list (qui voit une page) est refusée');
+// v2.6.1, constat 1 : en TEST, seulement instagram_basic et instagram_content_publish
+for (const extra of ['pages_read_engagement', 'pages_manage_posts', 'business_management', 'ads_read']) {
+  scenario = { moi: USER_TEST, perms: ['instagram_basic', 'instagram_content_publish', extra] };
+  ok(new RegExp('liste fermée de TEST \\(' + extra + '\\)').test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'constat 1 : en TEST, clé avec ' + extra + ' refusée à la saisie');
+}
+// La clé PROD (pages_manage_posts) ne peut pas entrer dans TEST même si les réglages TEST pointent par erreur sur l'utilisateur PROD
+regl('meta_utilisateur', USER_PROD);
+scenario = { moi: USER_PROD, perms: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_manage_posts'] };
+ok(/liste fermée de TEST/.test(call('metaCle', { cle: CLE_PROD }, null, S).m) && !B.userProps.META_CLE, 'constat 1 : clé PROD refusée en TEST même avec les numéros PROD réglés par erreur (sans pages_show_list)');
+regl('meta_utilisateur', USER_TEST);
 scenario = { moi: USER_TEST };
 r = call('metaCle', { cle: CLE_TEST }, null, S);
 ok(r.ok && r.r.cle && B.userProps.META_CLE === CLE_TEST && !Object.values(B.props).includes(CLE_TEST), 'B3 : clé rangée dans les propriétés utilisateur seulement');
@@ -229,12 +239,37 @@ ok(refuse('post', '/' + IG_TEST + '/media', { media_type: 'STORIES', image_url: 
 ok(refuse('post', '/17841400000000999/media', { media_type: 'STORIES', image_url: 'https://x/y.jpg' }), 'B14 : autre compte Instagram que celui réglé refusé');
 ok(refuse('get', '/' + PAGE, { fields: 'access_token' }) && refuse('post', '/' + PAGE + '/photos', { published: 'false', source: 'x' }), 'B12/B14 : en TEST, aucun appel à la page (numéro de page ignoré)');
 ok(refuse('get', '/me', { fields: 'id', access_token: 'x' }) && refuse('get', '/123456789', { fields: 'access_token' }), 'B14 : paramètres hors liste refusés');
+// v2.6.1, constat 4
+const passe = (m, c, p) => { try { B.ctx.metaAutorise_(m, c, p); return true; } catch (e) { return false; } };
+ok(refuse('get', '/me/accounts', { fields: 'id,access_token' }) && refuse('get', '/me/accounts', { fields: 'access_token' }) && refuse('get', '/me/accounts', {}) && passe('get', '/me/accounts', { fields: 'id,instagram_business_account' }), 'constat 4 : /me/accounts seulement avec fields=id,instagram_business_account');
+ok(refuse('get', '/me', { fields: 'id,name' }) && refuse('get', '/me/permissions', { fields: 'permission' }) && passe('get', '/me', { fields: 'id' }) && passe('get', '/me/permissions', {}), 'constat 4 : /me (fields=id) et /me/permissions (sans paramètre) resserrés');
+const lienOk = 'https://storage.googleapis.com/' + BUCKET + '/test/' + 'a1'.repeat(16) + '.jpg?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=x%2Fy&X-Goog-Signature=00ff';
+const media = (u) => ({ media_type: 'STORIES', image_url: u });
+ok(passe('post', '/' + IG_TEST + '/media', media(lienOk)), 'constat 4 : lien signé de notre bucket (préfixe test/) accepté');
+ok(refuse('post', '/' + IG_TEST + '/media', media(lienOk.replace(BUCKET, 'autre-bucket'))) && refuse('post', '/' + IG_TEST + '/media', media(lienOk.replace('/test/', '/prod/')))
+  && refuse('post', '/' + IG_TEST + '/media', media('https://exemple.fr/image.jpg')) && refuse('post', '/' + IG_TEST + '/media', media(lienOk.replace('/test/', '/test/../prod/')))
+  && refuse('post', '/' + IG_TEST + '/media', media('https://storage.googleapis.com/' + BUCKET + '/test/' + 'a1'.repeat(16) + '.jpg')), 'constat 4 : image_url d\'un autre bucket, de prod/, d\'ailleurs, avec « .. » ou sans signature refusée');
+regl('gcs_bucket', '');
+ok(refuse('post', '/' + IG_TEST + '/media', media(lienOk)), 'constat 4 : bucket non réglé → aucun conteneur possible');
+regl('gcs_bucket', BUCKET);
 
 // --- Contrôles de nuit (C1, C2, périmètre, bucket)
 oublierAlertes();
 scenario = { perms: ['instagram_basic', 'instagram_content_publish', 'business_management'] };
 B.ctx.controlesStoryNuit_();
-ok(!alertes().some(t => /autorisation Meta inattendue/.test(t)) && /tolérées : business_management/.test(journal('meta_controle').pop()[4]), 'C1 : business_management tolérée (signalée au journal, pas d\'alerte)');
+ok(alertes().some(t => /autorisation Meta inattendue/.test(t)) && /ANOMALIE/.test(journal('meta_controle').pop()[4]), 'constat 1 : en TEST, business_management n\'est pas tolérée → alerte la nuit');
+oublierAlertes();
+scenario = { perms: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement'] };
+B.ctx.controlesStoryNuit_();
+ok(alertes().some(t => /autorisation Meta inattendue/.test(t)), 'constat 1 : en TEST, une autorisation pages_* apparue → alerte la nuit');
+oublierAlertes();
+scenario = {}; let nbA = alertes().length;
+B.ctx.controlesStoryNuit_();
+ok(alertes().length === nbA && journal('meta_controle').pop()[4] === 'ok' && stats.appels.some(a => /\/me\?fields=id$/.test(a.u)), 'nuit : clé TEST conforme → aucun signal ; /me relu');
+oublierAlertes();
+scenario = { moi: USER_PROD };
+B.ctx.controlesStoryNuit_();
+ok(alertes().some(t => /pas celle de l'utilisateur attendu/.test(t)) && journal('meta_controle').some(l => /\/me ne renvoie pas meta_utilisateur/.test(l[4])), 'constat 1 : la nuit, /me relu : autre utilisateur que meta_utilisateur → alerte');
 oublierAlertes();
 scenario = { perms: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_messages'] };
 B.ctx.controlesStoryNuit_();
@@ -244,7 +279,7 @@ scenario = { perms: ['instagram_basic', 'instagram_content_publish', 'pages_show
 B.ctx.controlesStoryNuit_();
 ok(alertes().some(t => /voit trop de choses/.test(t)), 'B2 : contrôle de périmètre de nuit (une page vue en TEST) → alerte');
 oublierAlertes();
-scenario = { 'get /me/permissions': { code: 400, corps: { error: { code: 190, message: 'jeton ' + CLE_TEST + ' invalide' } } } };
+scenario = { 'get /me': { code: 400, corps: { error: { code: 190, message: 'jeton ' + CLE_TEST + ' invalide' } } } };
 B.ctx.controlesStoryNuit_();
 ok(alertes().some(t => /ne fonctionne plus/.test(t)), 'C1 : clé invalide → alerte');
 oublierAlertes(); scenario = {};
@@ -260,6 +295,14 @@ scenario = {};
 ok(!call('metaDeconnecter', {}, null, S).ok, 'déconnexion : confirmation obligatoire');
 r = call('metaDeconnecter', { confirme: true }, null, S);
 ok(r.ok && !r.r.cle && !B.userProps.META_CLE && journal('meta_deconnexion').length === 1, 'B10 : « Déconnecter » efface la clé');
+// v2.6.1, constat 5 : pas de clé alors qu'Instagram publierait pour de vrai → journal + alerte
+oublierAlertes(); stats.appels.length = 0;
+B.ctx.controlesStoryNuit_();
+ok(journal('meta_controle').pop()[4] === 'contrôle Meta impossible : pas de clé' && alertes().some(t => /contrôle Meta impossible \(pas de clé\)/.test(t)) && !stats.appels.some(a => a.u.includes('graph.facebook.com')), 'constat 5 : nuit sans clé, réseau actif hors simulation → « contrôle Meta impossible : pas de clé » + alerte');
+oublierAlertes(); regl('story_simulation', 'oui'); const nbJ = journal('meta_controle').length; nbA = alertes().length;
+B.ctx.controlesStoryNuit_();
+ok(alertes().length === nbA && journal('meta_controle').length === nbJ, 'constat 5 : sans clé mais en simulation → rien à signaler');
+regl('story_simulation', 'non');
 aHeure(B, '13:15'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
 ok(/Aucune clé Meta/.test(call('storyPublier', { d: auj, confirme: true }, J).m), 'sans clé : publication réelle refusée');
 regl('instagram_actif', 'non'); regl('facebook_actif', 'non');
@@ -336,6 +379,47 @@ P.regl('story_max_jour', '1');
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.ok && r.r.res.ig.e === 'simule' && r.r.res.fb.e === 'refuse' && /1 stories par jour/.test(r.r.res.fb.m), 'garde-fou sur un réseau : l\'autre réseau est publié quand même');
 P.regl('story_max_jour', '9'); P.regl('instagram_actif', 'non'); P.regl('story_simulation', 'non');
+
+// v2.6.1, constat 3 : photo réutilisée refusée par Meta → « incertain — probablement déjà publiée », code exact noté
+aHeure(P.B, '12:40'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+scenario = Object.assign({}, FB_OK, { 'post /PAGE/photos': { corps: { id: '5550000000041' } }, 'post /PAGE/photo_stories': { code: 400, corps: { error: { code: 100, message: 'x' } } } });
+r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
+ok(r.r.res.fb.e === 'echec', 'constat 3 : photo neuve refusée → « échec » (elle n\'a jamais pu servir)');
+aHeure(P.B, '12:41'); P.oublierAlertes(); const nbAP = P.alertes().length;
+scenario = Object.assign({}, FB_OK, { 'post /PAGE/photo_stories': { code: 400, corps: { error: { code: 100, error_subcode: 2069999, message: 'photo déjà utilisée ' + JETON_PAGE } } } });
+stats.appels.length = 0;
+r = P.call('storyPublier', { d: aujP, confirme: true, r: ['fb'] }, P.J);
+ok(r.r.res.fb.e === 'incertain' && /^incertain — probablement déjà publiée .*code 100\/2069999\) : vérifiez sur la page Facebook$/.test(r.r.res.fb.m) && !stats.appels.some(a => a.u.endsWith('/photos')), 'constat 3 : photo réutilisée refusée → « incertain — probablement déjà publiée », code exact, aucune nouvelle photo');
+ok(/HTTP 400, code 100, sous-code 2069999/.test((P.journal('story_fb_photo_deja_utilisee').pop() || [])[4] || '') && !P.alertes().slice(nbAP).some(t => /refusée sur Facebook/.test(t)), 'constat 3 : code d\'erreur exact au journal ; pas d\'alerte « refusée »');
+aHeure(P.B, '12:42');
+scenario = Object.assign({}, FB_OK, { 'get /PAGE/stories': { corps: { data: [] } }, 'post /PAGE/photo_stories': { code: 400, corps: { error: { code: 190 } } } });
+r = P.call('storyPublier', { d: aujP, confirme: true, r: ['fb'] }, P.J);
+ok(r.r.res.fb.e === 'echec' && /code 190/.test(r.r.res.fb.m) && P.alertes().some(t => /ne fonctionne plus/.test(t)), 'constat 3 : photo réutilisée refusée pour une raison d\'accès (clé) → reste « échec »');
+scenario = {};
+
+// Nuit en PROD : business_management tolérée (signalée, pas d'alerte)
+P.oublierAlertes(); const nbAP2 = P.alertes().length;
+scenario = { moi: USER_PROD, perms: ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'business_management'], pages: [{ id: PAGE, instagram_business_account: { id: IG_PROD } }] };
+P.B.ctx.controlesStoryNuit_();
+ok(P.alertes().length === nbAP2 && /tolérées : business_management/.test(P.journal('meta_controle').pop()[4]), 'C1 : en PROD, business_management tolérée (signalée au journal, pas d\'alerte)');
+scenario = {};
+
+// v2.6.1, constat 6 : jeton du script enregistré comme secret ; traces de la nuit masquées
+const JETON_SCRIPT = 'jetonDuScript' + 'z'.repeat(40);
+P.B.ctx.ScriptApp.getOAuthToken = () => JETON_SCRIPT;
+const imgId = Object.keys(P.B.fichiers).find(k => /^story-/.test(P.B.fichiers[k].name) && !P.B.fichiers[k].trashed);
+P.B.ctx.lireOctets_(imgId);
+ok(P.B.ctx.masquer_('Bearer ' + JETON_SCRIPT) === 'Bearer [masqué]', 'constat 6 : le jeton de lireOctets_ passe par secret_');
+const traces = []; const consoleAvant = P.B.ctx.console;
+P.B.ctx.console = { log: () => {}, error: (...a) => traces.push(a.map(String).join(' ')) };
+const purgeAvant = P.B.ctx.purgerMessages_;
+P.B.ctx.purgerMessages_ = () => { throw new Error('panne simulée ' + JETON_SCRIPT + ' ' + JETON_PAGE); };
+P.oublierAlertes();
+P.B.ctx.nuit();
+P.B.ctx.purgerMessages_ = purgeAvant; P.B.ctx.console = consoleAvant;
+const lnuit = P.journal('tache_nuit').pop()[4];
+ok(traces.length && traces.every(t => !t.includes(JETON_SCRIPT) && !t.includes(JETON_PAGE)) && /panne simulée \[masqué\] \[masqué\]/.test(lnuit), 'constat 6 : console.error et journal de nuit passent par masquer_');
+SECRETS.push(JETON_SCRIPT);
 
 /* ======================= Aucun secret nulle part (B4) ======================= */
 const partout = [];
