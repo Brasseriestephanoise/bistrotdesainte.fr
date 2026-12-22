@@ -1,4 +1,4 @@
 {
-  "test": { "version": "v2.5", "ref": "c1798d3055556a770c3ea006dda45b035b8edb15" },
+  "test": { "version": "v2.6", "ref": "df60ec556cc555600330dc8c6607e0fedb6772f8" },
   "prod": { "version": "v2.5", "ref": "c1798d3055556a770c3ea006dda45b035b8edb15" }
 }
