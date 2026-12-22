@@ -53,17 +53,21 @@ function feuille(name) {
   };
   return sh;
 }
-const stats = { lectures: 0, textFinder: 0, mails: [] };
+const stats = { lectures: 0, textFinder: 0, mails: [], appels: [] };
 
-function creer() {
+function creer(env) {
   const sheets = {};
   const ss = { getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = feuille(n)), deleteSheet() {}, setSpreadsheetTimeZone() {} };
-  const props = {}; const cache = {}; const fichiers = {}; const triggers = [];
+  const props = {}; const userProps = {}; const cache = {}; const fichiers = {}; const triggers = [];
+  const G = { reseau: null };   // faux Internet (Meta, IAM, Storage) réglé par le test
   let horloge = null; // Date simulée
   const ctx = {
     console, Object, JSON, Number, String, Math, Array, Error, isFinite, Date: class extends Date { constructor(...a) { if (!a.length && horloge) super(horloge.getTime()); else super(...a); } static now() { return horloge ? horloge.getTime() : Date.now(); } },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties() { throw new Error('INTERDIT'); }, deleteAllProperties() { throw new Error('INTERDIT'); } }) },
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties() { throw new Error('INTERDIT'); }, deleteAllProperties() { throw new Error('INTERDIT'); } }),
+      getUserProperties: () => ({ getProperty: k => (k in userProps ? userProps[k] : null), setProperty: (k, v) => { userProps[k] = String(v); }, deleteProperty: k => { delete userProps[k]; }, setProperties() { throw new Error('INTERDIT'); }, deleteAllProperties() { throw new Error('INTERDIT'); } })
+    },
     CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { if (String(v).length > 100000) throw new Error('cache > 100 Ko'); cache[k] = String(v); }, remove: k => { delete cache[k]; }, removeAll: ks => ks.forEach(k => delete cache[k]) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType() { return { contenu: t }; } }) },
@@ -76,7 +80,16 @@ function creer() {
       list: (o) => { const m = o.q.match(/'([^']+)' in parents/); return { files: Object.values(fichiers).filter(f => !f.trashed && f.parents.includes(m[1])) }; },
       update: (r, id) => { Object.assign(fichiers[id], r); return fichiers[id]; }
     } },
-    UrlFetchApp: { fetch: (u) => { const id = decodeURIComponent(u.match(/files\/([^?]+)/)[1]); const f = fichiers[id]; return { getResponseCode: () => (f ? 200 : 404), getContentText: () => (f ? f.contenu : '') }; } },
+    UrlFetchApp: { fetch: (u, o) => {
+      const dr = u.match(/^https:\/\/www\.googleapis\.com\/drive\/v3\/files\/([^?]+)/);
+      if (dr) { const f = fichiers[decodeURIComponent(dr[1])]; return { getResponseCode: () => (f ? 200 : 404), getContentText: () => (f ? f.contenu : ''), getContent: () => (f ? f.contenu : []) }; }
+      stats.appels.push({ u, o: o || {} });
+      if (!G.reseau) throw new Error('réseau coupé (banc) : ' + u);
+      const r = G.reseau(u, o || {});
+      if (r && r.exception) throw new Error(r.exception);
+      const corps = typeof r.corps === 'string' ? r.corps : JSON.stringify(r.corps === undefined ? {} : r.corps);
+      return { getResponseCode: () => r.code || 200, getContentText: () => corps };
+    } },
     MimeType: { PLAIN_TEXT: 'text/plain' },
     Utilities: {
       getUuid: () => crypto.randomUUID(),
@@ -85,7 +98,8 @@ function creer() {
       base64Encode: (s) => (Array.isArray(s) ? Buffer.from(s.map(b => b & 255)) : Buffer.from(s, 'utf8')).toString('base64'),
       base64Decode: (s) => Array.from(Buffer.from(s, 'base64')).map(b => b > 127 ? b - 256 : b),
       base64EncodeWebSafe: (s) => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
-      newBlob: (data) => ({ data }),
+      newBlob: (data, type, nom) => ({ data, type, nom, getBytes: () => data, getContentType: () => type }),
+      sleep: () => {},
       formatDate(d, tz, f) {
         const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz === 'UTC' ? 'UTC' : 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d).reduce((o, x) => (o[x.type] = x.value, o), {});
         return f.replace('yyyy', p.year).replace('yy', p.year.slice(2)).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
@@ -94,7 +108,7 @@ function creer() {
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(__dirname + '/../moteur/Code.gs', 'utf8'), ctx);
-  vm.runInContext("function envFixe_() { return 'test'; }", ctx);
-  return { ctx, sheets, props, cache, fichiers, stats, triggers, regler: d => { horloge = d; } };
+  vm.runInContext("function envFixe_() { return '" + (env === 'prod' ? 'prod' : 'test') + "'; }", ctx);
+  return { ctx, sheets, props, userProps, cache, fichiers, stats, triggers, G, regler: d => { horloge = d; } };
 }
 module.exports = { creer, stats };

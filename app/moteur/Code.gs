@@ -13,13 +13,13 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.5';
+const VERSION = 'v2.6';
 const TZ = 'Europe/Paris';
 
 const T = {
   RESA: 'Reservations', JOURS: 'Jours', APPAREILS: 'Appareils', ADMINS: 'Patrons', SESSIONS: 'Sessions',
   REGLAGES: 'Reglages', JOURNAL: 'Journal', EFFACEMENTS: 'Effacements', MESSAGES: 'Messages',
-  MENUS: 'Menus', PLATS: 'Plats', DICO: 'Dico', CARTE: 'Carte', BOISSONS: 'Boissons'
+  MENUS: 'Menus', PLATS: 'Plats', DICO: 'Dico', CARTE: 'Carte', BOISSONS: 'Boissons', STORIES: 'Stories'
 };
 const COLS = {
   Reservations: ['id', 'date', 'service', 'heure', 'nom', 'telephone', 'tel_chiffres', 'email', 'couverts', 'zone', 'venue',
@@ -33,11 +33,13 @@ const COLS = {
   Journal: ['horodatage', 'qui', 'action', 'id', 'detail'],
   Effacements: ['id', 'cible', 'ids_resa', 'demande_le', 'execution_prevue', 'demande_par', 'statut', 'fait_le'],
   Messages: ['recu_le', 'sujet', 'nom', 'email', 'telephone', 'longueur', 'piece_jointe', 'empreinte', 'statut'],
-  Menus: ['date', 'statut', 'version', 'brouillon', 'publie', 'maj_le', 'maj_par', 'publie_le', 'publie_par', 'nb_publications'],
+  Menus: ['date', 'statut', 'version', 'brouillon', 'publie', 'maj_le', 'maj_par', 'publie_le', 'publie_par', 'nb_publications', 'story'],
   Plats: ['cle', 'rubrique', 'nom', 'description', 'veggie', 'nb', 'dernier'],
   Dico: ['mot', 'ajoute_le', 'ajoute_par'],
   Carte: ['id', 'ordre', 'nom', 'description', 'prix', 'actif', 'rupture', 'maj_le', 'maj_par', 'jour'],
-  Boissons: ['id', 'ordre', 'nom', 'detail', 'prix', 'actif', 'maj_le', 'maj_par']
+  Boissons: ['id', 'ordre', 'nom', 'detail', 'prix', 'actif', 'maj_le', 'maj_par'],
+  // v2.6 : une ligne par story et par réseau ; cle = date|version du menu|réseau (unicité, B7). Aucun secret ici (photo_id et conteneur n'en sont pas).
+  Stories: ['cle', 'date', 'version', 'reseau', 'etat', 'id_meta', 'conteneur', 'conteneur_le', 'photo_id', 'photo_le', 'debut', 'fin', 'qui', 'detail']
 };
 
 /** Réglages : clé → [valeur par défaut, type, description]. Rien d'écrit en dur qui expire : tout est ici, modifiable. */
@@ -93,7 +95,22 @@ const REGLAGES = {
   nom_menu: ['Menu du jour – Bistrot de Sainté', 'texte', 'Menu : nom affiché des mails du menu'],
   boissons_actif: ['oui', 'ouinon', 'Menu : encadré « Suggestions boissons » sur le PDF du menu (lignes dans l\'onglet patron « Boissons du midi »)'],
   boissons_titre: ['SUGGESTIONS BOISSONS DU BISTROT', 'texte', 'Menu : titre de l\'encadré boissons'],
-  boissons_note: ['Retrouvez la carte des boissons sous votre menu.', 'texte', 'Menu : note en bas de l\'encadré boissons (vide = pas de note)']
+  boissons_note: ['Retrouvez la carte des boissons sous votre menu.', 'texte', 'Menu : note en bas de l\'encadré boissons (vide = pas de note)'],
+  story_simulation: ['oui', 'ouinon', 'Story : simulation (« oui » = rien n\'est publié, journal « aurait publié »)'],
+  instagram_actif: ['oui', 'ouinon', 'Story : Instagram actif (coupure d\'urgence : « non »)'],
+  facebook_actif: ['non', 'ouinon', 'Story : Facebook actif (« non » par défaut en PROD ; en TEST, Facebook reste toujours en simulation)'],
+  story_patrons_seuls: ['non', 'ouinon', 'Story : bouton réservé aux patrons'],
+  story_rappel_actif: ['oui', 'ouinon', 'Story : rappel sur la tablette si le menu est publié mais pas la story'],
+  story_rappel: ['11:30', 'heure', 'Story : heure du rappel'],
+  story_debut: ['09:00', 'heure', 'Story : publication possible à partir de'],
+  story_fin: ['15:00', 'heure', 'Story : publication possible jusqu\'à'],
+  story_max_jour: ['3', 'entier', 'Story : nombre maximum par jour et par réseau'],
+  story_ecart_min: ['10', 'entier', 'Story : minutes minimum entre deux stories sur un même réseau'],
+  meta_utilisateur: ['', 'texte', 'Story : numéro de l\'utilisateur système Meta attendu pour cet environnement (une clé d\'un autre utilisateur est refusée)'],
+  meta_ig_id: ['', 'texte', 'Story : numéro du compte Instagram (en TEST : le compte de test)'],
+  meta_page_id: ['', 'texte', 'Story : numéro de la page Facebook (PROD seulement ; ignoré en TEST)'],
+  gcs_bucket: ['', 'texte', 'Story : nom du bucket Google Cloud des images (vide = pas de dépôt)'],
+  gcs_compte_service: ['', 'texte', 'Story : adresse du compte de service qui dépose les images']
 };
 
 const RUBRIQUES = { e: 'entrée', p: 'plat', s: 'dessert' };
@@ -141,7 +158,8 @@ function nuit() {
     ['purge RGPD', purgeRgpd_],
     ['recalcul des jours', recalculerTousLesJours_],
     ['nettoyage', nettoyer_],
-    ['messages du site', purgerMessages_]
+    ['messages du site', purgerMessages_],
+    ['contrôles story (Meta, bucket, images)', controlesStoryNuit_]
   ];
   const echecs = [];
   etapes.forEach(function (et) {
@@ -175,6 +193,12 @@ function ACTIONS_() {
     carteEnregistrer: ['patron', actCarteEnregistrer_],
     boissonsListe: ['patron', actBoissonsListe_],
     boissonsEnregistrer: ['patron', actBoissonsEnregistrer_],
+    storyApercu: ['equipe', actStoryApercu_],
+    storyPublier: ['equipe', actStoryPublier_],
+    storyVerifier: ['equipe', actStoryVerifier_],
+    metaEtat: ['patron', actMetaEtat_],
+    metaCle: ['patron', actMetaCle_],
+    metaDeconnecter: ['patron', actMetaDeconnecter_],
     jour: ['equipe', actJour_],
     fiche: ['equipe', actFiche_],
     enregistrer: ['equipe', actEnregistrer_],
@@ -219,11 +243,11 @@ function api_(req) {
     const p = (req.p && typeof req.p === 'object') ? req.p : {};
     return { ok: true, r: A[req.a][1](p, ctx) };
   } catch (e) {
-    if (e && e.utilisateur) return { ok: false, m: e.message, c: e.code || '' };
-    console.error(e && e.stack ? e.stack : e);
+    if (e && e.utilisateur) return { ok: false, m: masquer_(e.message), c: e.code || '' };
+    console.error(masquer_(e && e.stack ? e.stack : e));
     alerte_('erreur_technique', 'Réservations du bistrot : erreur technique',
       'Bonjour,\n\nUne erreur technique est survenue sur le module de réservation (' + (prop_('ENV') || '') + ') pendant l\'action « ' +
-      String(req && req.a) + ' » :\n\n' + String(e && e.message ? e.message : e) +
+      String(req && req.a) + ' » :\n\n' + masquer_(e && e.message ? e.message : e) +
       '\n\nSi l\'équipe signale un souci, demandez à Claude (conversation Moteur) de regarder.\n\nLe module de réservation');
     return { ok: false, m: 'Erreur technique. Réessayez ; si ça continue, prévenez un patron.' };
   }
@@ -392,6 +416,7 @@ function actMenuLire_(p) {
     const r = lireLigne_(onglet_(T.MENUS), ligne);
     res.menu = { statut: r.statut, v: Number(r.version) || 0, m: JSON.parse(r.brouillon || r.publie || '{}'), publie: r.publie ? 1 : 0,
       publie_le: r.publie_le, publie_par: r.publie_par, maj_le: r.maj_le, maj_par: r.maj_par };
+    if (r.publie) res.story = storyEtat_(d, g);
   } else {
     const dernier = prop_('MENU_DERNIER');
     if (dernier && dernier !== d) {
@@ -458,8 +483,23 @@ function actMenuPublier_(p, ctx) {
     if (!prop_('MENU_DERNIER') || d >= prop_('MENU_DERNIER')) propSet_('MENU_DERNIER', d);
     majMenuPublic_();
     journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m) + (p.bx ? ' | encadré boissons retiré faute de place' : ''));
-    return { corrige: deja > 0, publie_le: now, v: version };
+    return { corrige: deja > 0, publie_le: now, v: version, nb: deja + 1 };
   });
+  // v2.6 : image de la story (JPEG 1080 × 1920 fabriqué par la tablette), contrôlée et rangée avec cette version publiée (B5).
+  res.story = 0;
+  if (p.img) {
+    try {
+      const oct = imageStory_(p.img);
+      const avant = lireLigne_(onglet_(T.MENUS), ligneMenu_(d)).story;
+      const val = rangerImageStory_(d, res.nb, oct, avant);
+      verrou_(function () { ecrireCellules_(onglet_(T.MENUS), ligneMenu_(d), COLS.Menus, { story: val }); });
+      CacheService.getScriptCache().remove('mjour:' + d);
+      res.story = 1;
+    } catch (e) {
+      journal_(ctx.qui, 'story_image_refusee', d, e && e.utilisateur ? e.message : 'rangement impossible');
+      res.avertStory = 'Image de la story refusée (' + (e && e.utilisateur ? e.message : 'rangement impossible') + ') : la story ne pourra pas être publiée pour cette version.';
+    }
+  }
   // Envoi du PDF pour l'impression (après l'enregistrement : le site est à jour même si le mail échoue).
   res.mail = false;
   const dest = g.dest_menu || g.dest_autre;
@@ -733,6 +773,13 @@ function menuDuJourEcran_(d) {
       const court = function (a) { return (a || []).map(function (x) { return x.v ? { n: x.n, v: 1 } : { n: x.n }; }); };
       res = { pub: r.publie ? 1 : 0, e: court(m.e), p: court(m.p), s: court(m.s), fr: (m.fr || []).filter(Boolean) };
       if (m.cj) res.cj = carteListe_().filter(function (c) { return m.cj[c.id] && c.actif === 'oui'; }).map(function (c) { return { n: c.nom, d: m.cj[c.id] }; });
+      // v2.6 : rappel « story pas encore publiée » (heure réglable), seulement pour le menu publié du jour
+      const g = reglages_();
+      if (r.publie && d === aujourdhui_() && g.story_rappel_actif === 'oui' && storyReseaux_(g).length) {
+        const nb = Number(r.nb_publications) || 0;
+        res.sto = storyLignes_(d).some(function (l) { return Number(l.version) === nb && (l.etat === 'reussi' || l.etat === 'simule'); }) ? 1 : 0;
+        res.rap = g.story_rappel;
+      }
     }
   }
   cache.put('mjour:' + d, JSON.stringify(res), 3600);
@@ -1150,6 +1197,640 @@ function recalculerTousLesJours_() {
   Object.keys(parDate).forEach(function (d) { majJour_(d, parDate[d]); });
 }
 
+/* =============================== Story Instagram et Facebook (bloc 7, v2.6) =============================== */
+/*
+ * Consigne : claude/module-reservation/bloc-7-story-instagram.md (version du 22/12/2026, audits Sécurité acceptés).
+ * - Image : JPEG 1080 × 1920 fabriqué par la tablette à la publication du menu, vérifié et rangé ici (Drive, dossier du module).
+ *   La demande « publier en story » n'envoie que la date : on publie l'image rangée pour la dernière version publiée.
+ * - Instagram : dépôt dans le bucket privé (compte de service sans clé, via IAM Credentials), lien signé V4 de 10 min,
+ *   conteneur STORIES, image effacée dès que le conteneur est FINISHED ou en échec, puis publication.
+ * - Facebook : JPEG envoyé directement (photo non publiée, sans texte) puis photo_stories ; jeton de page tiré à la volée.
+ * - Clé Meta : propriétés UTILISATEUR du compte BBV, jamais ailleurs. Jetons (clé, jeton de page, jeton court du compte de
+ *   service) : en-tête Authorization seulement, masqués dans tout journal, alerte, mail ou réponse (masquer_).
+ * - Tous les appels Meta passent par metaAppel_, qui refuse toute adresse hors de la liste fermée B14.
+ * - TEST : Facebook toujours en simulation, numéro de page ignoré ; une clé est refusée si /me n'est pas l'utilisateur attendu.
+ */
+const GRAPH_ = 'https://graph.facebook.com/v26.0';
+const META_AUTORISEES_ = ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_show_list', 'pages_manage_posts'];
+const META_TOLEREES_ = ['business_management', 'ads_read'];   // seulement si Meta refuse sans (B2) : signalées, pas d'alerte
+const STORY_NOMS_ = { ig: 'Instagram', fb: 'Facebook' };
+const STORY_DUREE_LIEN_ = 600;          // lien signé : 10 minutes
+const STORY_IMG_MAX_ = 8 * 1024 * 1024;
+
+/* ---------- Secrets en mémoire : jamais écrits, masqués partout ---------- */
+var SECRETS_ = [];
+function secret_(s) { if (s && typeof s === 'string' && s.length >= 20 && SECRETS_.indexOf(s) < 0) SECRETS_.push(s); return s; }
+/** Retire de tout texte les jetons connus de cette exécution et tout ce qui ressemble à un jeton Meta (EAA…) ou Google (ya29.…). */
+function masquer_(t) {
+  let s = String(t === null || t === undefined ? '' : t);
+  SECRETS_.forEach(function (x) { if (x) s = s.split(x).join('[masqué]'); });
+  return s.replace(/\bEAA[A-Za-z0-9]{10,}/g, '[masqué]').replace(/\bya29\.[A-Za-z0-9._\-]{10,}/g, '[masqué]');
+}
+
+function cleMeta_() { return secret_(PropertiesService.getUserProperties().getProperty('META_CLE') || ''); }
+function envStory_() { return prop_('ENV') === 'prod' ? 'prod' : 'test'; }
+function pageAttendue_(g) { return envStory_() === 'prod' ? String(g.meta_page_id || '').trim() : ''; }   // B12 : vide en TEST
+function igAttendu_(g) { return String(g.meta_ig_id || '').trim(); }
+
+/* ---------- Liste fermée des appels Meta (B14) ---------- */
+function metaAutorise_(methode, chemin, params) {
+  const g = reglages_(), ig = igAttendu_(g), page = pageAttendue_(g);
+  const p = params || {}, cles = Object.keys(p);
+  const seulement = function (liste) { return cles.every(function (k) { return liste.indexOf(k) >= 0; }); };
+  const lecture = methode === 'get' && seulement(['fields', 'limit', 'since']);
+  let ok = false;
+  if (methode === 'get' && ['/me', '/me/permissions', '/me/accounts'].indexOf(chemin) >= 0) ok = lecture;
+  else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/media') ok = methode === 'post' && p.media_type === 'STORIES' && /^https:\/\//.test(p.image_url || '') && seulement(['media_type', 'image_url']);
+  else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/media_publish') ok = methode === 'post' && /^\d+$/.test(String(p.creation_id || '')) && seulement(['creation_id']);
+  else if (/^\d+$/.test(ig) && chemin === '/' + ig + '/content_publishing_limit') ok = lecture;
+  else if (/^\d+$/.test(page) && chemin === '/' + page) ok = lecture && p.fields === 'access_token';
+  else if (/^\d+$/.test(page) && chemin === '/' + page + '/photos') ok = methode === 'post' && p.published === 'false' && !!p.source && seulement(['published', 'source']);
+  else if (/^\d+$/.test(page) && chemin === '/' + page + '/photo_stories') ok = methode === 'post' && /^\d+$/.test(String(p.photo_id || '')) && seulement(['photo_id']);
+  else if (/^\d+$/.test(page) && chemin === '/' + page + '/stories') ok = lecture;
+  else if (/^\/\d+$/.test(chemin) && chemin !== '/' + ig && chemin !== '/' + page) ok = lecture && p.fields === 'status_code';   // statut d'un conteneur Instagram
+  if (!ok) throw new Error('appel Meta refusé (hors liste fermée) : ' + String(methode).toUpperCase() + ' ' + String(chemin).replace(/\d{5,}/g, '#'));
+}
+
+/** Seule porte vers Meta. Le jeton passe dans l'en-tête Authorization, jamais dans l'adresse. Aucun texte de Meta n'est recopié. */
+function metaAppel_(methode, chemin, params, jeton) {
+  metaAutorise_(methode, chemin, params);
+  if (!jeton) throw err_('Pas de clé Meta enregistrée.');
+  secret_(jeton);
+  const o = { method: methode, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + jeton } };
+  let url = GRAPH_ + chemin;
+  if (methode === 'get') {
+    const q = Object.keys(params || {}).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+    if (q) url += '?' + q;
+  } else o.payload = params;   // formulaire (multipart quand il y a l'image)
+  let r;
+  try { r = UrlFetchApp.fetch(url, o); } catch (e) { const x = new Error('Meta injoignable'); x.incertain = true; throw x; }
+  const code = r.getResponseCode();
+  let corps = null;
+  try { corps = JSON.parse(r.getContentText()); } catch (e) { corps = null; }
+  if (code >= 200 && code < 300 && corps && !corps.error) return corps;
+  const er = (corps && corps.error) || {};
+  const x = new Error('Meta a refusé (HTTP ' + code + (er.code ? ', code ' + Number(er.code) : '') + (er.error_subcode ? '/' + Number(er.error_subcode) : '') + ')');
+  x.meta = { http: code, code: Number(er.code) || 0, sous: Number(er.error_subcode) || 0 };
+  x.incertain = code >= 500 || !corps;
+  throw x;
+}
+
+/* ---------- Google Cloud Storage via le compte de service sans clé (B6) ---------- */
+function gcsConfig_(g) {
+  const bucket = String(g.gcs_bucket || '').trim(), sa = String(g.gcs_compte_service || '').trim();
+  if (!bucket || !sa) return null;
+  if (!/^[a-z0-9][a-z0-9._\-]{2,62}$/.test(bucket) || !/^[a-z0-9\-]+@[a-z0-9\-]+\.iam\.gserviceaccount\.com$/.test(sa)) throw err_('Réglages gcs_bucket / gcs_compte_service invalides.');
+  return { bucket: bucket, sa: sa, prefixe: envStory_() + '/' };   // TEST n'écrit jamais dans prod/
+}
+
+function iamAppel_(sa, methode, corps) {
+  const url = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + encodeURIComponent(sa) + ':' + methode;
+  let r;
+  try {
+    r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(corps), muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + secret_(ScriptApp.getOAuthToken()) } });
+  } catch (e) { throw new Error('Google Cloud injoignable (' + methode + ')'); }
+  if (r.getResponseCode() !== 200) throw new Error('Google Cloud a refusé ' + methode + ' (HTTP ' + r.getResponseCode() + ')');
+  return JSON.parse(r.getContentText());
+}
+
+/** Jeton court (10 min) du compte de service, portée stockage : traité comme une clé. */
+function gcsJeton_(gcs) {
+  const r = iamAppel_(gcs.sa, 'generateAccessToken', { scope: ['https://www.googleapis.com/auth/devstorage.read_write'], lifetime: STORY_DUREE_LIEN_ + 's' });
+  gcs.jeton = secret_(r.accessToken);
+  if (!gcs.jeton) throw new Error('jeton du compte de service absent');
+  return gcs;
+}
+
+function gcsAppel_(gcs, methode, url, opt) {
+  const o = Object.assign({ method: methode, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + gcs.jeton } }, opt || {});
+  let r;
+  try { r = UrlFetchApp.fetch(url, o); } catch (e) { throw new Error('Google Cloud Storage injoignable'); }
+  return r;
+}
+
+function gcsDeposer_(gcs, nom, octets) {
+  if (nom.indexOf(gcs.prefixe) !== 0) throw new Error('préfixe interdit');
+  const r = gcsAppel_(gcs, 'post', 'https://storage.googleapis.com/upload/storage/v1/b/' + encodeURIComponent(gcs.bucket) + '/o?uploadType=media&name=' + encodeURIComponent(nom),
+    { contentType: 'image/jpeg', payload: Utilities.newBlob(octets, 'image/jpeg', 'story.jpg') });
+  if (r.getResponseCode() !== 200) throw new Error('dépôt de l\'image refusé (HTTP ' + r.getResponseCode() + ')');
+}
+
+function gcsSupprimer_(gcs, nom) {
+  const r = gcsAppel_(gcs, 'delete', 'https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(gcs.bucket) + '/o/' + encodeURIComponent(nom));
+  const c = r.getResponseCode();
+  if (c !== 204 && c !== 200 && c !== 404) throw new Error('suppression de l\'image refusée (HTTP ' + c + ')');
+}
+
+function gcsNbObjets_(gcs) {
+  const r = gcsAppel_(gcs, 'get', 'https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(gcs.bucket) + '/o?prefix=' + encodeURIComponent(gcs.prefixe) + '&maxResults=10&fields=items(name)');
+  if (r.getResponseCode() !== 200) throw new Error('lecture du bucket refusée (HTTP ' + r.getResponseCode() + ')');
+  return ((JSON.parse(r.getContentText() || '{}').items) || []).length;
+}
+
+function hex_(octets) { return octets.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join(''); }
+function enc3986_(s) { return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); }
+
+/** Lien signé V4 (GET, en-tête signé « host » seul), signé par signBlob du compte de service. Pas une clé, mais jamais journalisé. */
+function gcsLienSigne_(gcs, nom, duree) {
+  const now = new Date();
+  const dt = Utilities.formatDate(now, 'UTC', 'yyyyMMdd') + 'T' + Utilities.formatDate(now, 'UTC', 'HHmmss') + 'Z';
+  const portee = dt.slice(0, 8) + '/auto/storage/goog4_request';
+  const chemin = '/' + gcs.bucket + '/' + nom.split('/').map(enc3986_).join('/');
+  const q = { 'X-Goog-Algorithm': 'GOOG4-RSA-SHA256', 'X-Goog-Credential': gcs.sa + '/' + portee, 'X-Goog-Date': dt, 'X-Goog-Expires': String(duree), 'X-Goog-SignedHeaders': 'host' };
+  const qs = Object.keys(q).sort().map(function (k) { return enc3986_(k) + '=' + enc3986_(q[k]); }).join('&');
+  const canon = ['GET', chemin, qs, 'host:storage.googleapis.com', '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const aSigner = ['GOOG4-RSA-SHA256', dt, portee, hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, canon, Utilities.Charset.UTF_8))].join('\n');
+  const r = iamAppel_(gcs.sa, 'signBlob', { payload: Utilities.base64Encode(aSigner, Utilities.Charset.UTF_8) });
+  const sig = hex_(Utilities.base64Decode(r.signedBlob));
+  return { url: 'https://storage.googleapis.com' + chemin + '?' + qs + '&X-Goog-Signature=' + sig, expire: Utilities.formatDate(new Date(now.getTime() + duree * 1000), TZ, 'HH:mm:ss') };
+}
+
+function nomAleatoire_() {
+  const a = 'abcdefghijklmnopqrstuvwxyz0123456789'; let s = '';
+  const h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid(), Utilities.Charset.UTF_8);
+  for (let i = 0; i < 32; i++) s += a.charAt((h[i] & 0xff) % 36);
+  return s;
+}
+
+/* ---------- Image de la story : contrôlée et rangée à la publication du menu (B5) ---------- */
+function dimensionsJpeg_(o) {
+  if (!((o[0] & 255) === 0xff && (o[1] & 255) === 0xd8 && (o[2] & 255) === 0xff)) return null;
+  let i = 2;
+  while (i + 9 < o.length) {
+    if ((o[i] & 255) !== 0xff) return null;
+    const m = o[i + 1] & 255, len = ((o[i + 2] & 255) << 8) + (o[i + 3] & 255);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: ((o[i + 5] & 255) << 8) + (o[i + 6] & 255), l: ((o[i + 7] & 255) << 8) + (o[i + 8] & 255) };
+    i += 2 + len;
+  }
+  return null;
+}
+
+/** Vérifie l'image reçue avec le menu : vrai JPEG, exactement 1080 × 1920, 8 Mo maximum. Renvoie les octets ou lève une erreur. */
+function imageStory_(b64) {
+  let o;
+  try { o = Utilities.base64Decode(String(b64)); } catch (e) { throw err_('image illisible'); }
+  if (o.length > STORY_IMG_MAX_) throw err_('image trop lourde');
+  const dim = dimensionsJpeg_(o);
+  if (!dim) throw err_('pas un vrai JPEG');
+  if (dim.l !== 1080 || dim.h !== 1920) throw err_('taille ' + dim.l + ' × ' + dim.h + ' au lieu de 1080 × 1920');
+  return o;
+}
+
+function dossierStories_() {
+  const id = prop_('DOSSIER_STORIES');
+  if (id) { try { const f = Drive.Files.get(id, { fields: 'id,trashed' }); if (!f.trashed) return id; } catch (e) { /* recréé */ } }
+  const d = Drive.Files.create({ name: 'Images story du menu – ' + envStory_().toUpperCase(), mimeType: 'application/vnd.google-apps.folder' });
+  propSet_('DOSSIER_STORIES', d.id);
+  return d.id;
+}
+
+/** Range l'image de la version publiée (une seule image gardée par date) ; renvoie « idFichier|version ». */
+function rangerImageStory_(d, version, octets, ancien) {
+  const nom = 'story-' + d + '-v' + version + '.jpg';
+  const f = Drive.Files.create({ name: nom, parents: [dossierStories_()], mimeType: 'image/jpeg' }, Utilities.newBlob(octets, 'image/jpeg', nom));
+  if (ancien) { try { Drive.Files.update({ trashed: true }, String(ancien).split('|')[0]); } catch (e) { /* déjà parti */ } }
+  return f.id + '|' + version;
+}
+
+function lireOctets_(id) {
+  const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media',
+    { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('image de la story illisible (' + r.getResponseCode() + ')');
+  return r.getContent();
+}
+
+/** Menu publié du jour : version (= nombre de publications) et image rangée pour cette version. */
+function storyMenu_(d) {
+  const l = ligneMenu_(d);
+  if (!l) return { v: 0 };
+  const r = lireLigne_(onglet_(T.MENUS), l);
+  const v = r.publie ? Number(r.nb_publications) || 0 : 0;
+  const s = String(r.story || '').split('|');
+  return { v: v, img: s[0] && Number(s[1]) === v ? s[0] : '', modifie: r.statut === 'modifie' };
+}
+
+/* ---------- État par réseau (onglet Stories) ---------- */
+function storyLignes_(d) {
+  const sh = onglet_(T.STORIES);
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 2, n - 1, 1).createTextFinder(d).matchEntireCell(true).findAll().map(function (c) { return lireLigne_(sh, c.getRow()); });
+}
+
+function storyLigne_(cle) {
+  const sh = onglet_(T.STORIES);
+  const n = sh.getLastRow();
+  if (n < 2) return null;
+  const f = sh.getRange(2, 1, n - 1, 1).createTextFinder(cle).matchEntireCell(true).findNext();
+  return f ? lireLigne_(sh, f.getRow()) : null;
+}
+
+function storyEcrire_(ligne, valeurs) { ecrireCellules_(onglet_(T.STORIES), ligne, COLS.Stories, valeurs); }
+
+function minutesDepuis_(horodatage) {
+  if (!horodatage) return 1e9;
+  const p = horodatage.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+  if (!p) return 1e9;
+  const ici = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+  const t = function (x) { return Date.UTC(+x[1], +x[2] - 1, +x[3], +x[4], +x[5], +x[6]); };
+  return (t(ici) - t(p)) / 60000;
+}
+
+/** Réseaux concernés : Instagram si actif ; Facebook si actif, et toujours en simulation en TEST (B12). */
+function storyReseaux_(g) {
+  const sim = g.story_simulation !== 'non', out = [];
+  if (g.instagram_actif === 'oui') out.push({ r: 'ig', sim: sim });
+  if (g.facebook_actif === 'oui') out.push({ r: 'fb', sim: sim || envStory_() !== 'prod', force: envStory_() !== 'prod' });
+  return out;
+}
+
+function storyEtatLigne_(x) {
+  if (!x) return null;
+  const o = { e: x.etat === 'en_cours' && minutesDepuis_(x.debut) >= 5 ? 'incertain' : x.etat, le: x.fin || x.debut, par: x.qui };
+  if (x.id_meta) o.id = x.id_meta;
+  if (x.detail) o.m = x.detail;
+  return o;
+}
+
+/** Ce que l'écran Menu affiche pour la story du jour (menuLire). */
+function storyEtat_(d, g) {
+  const info = storyMenu_(d);
+  if (!info.v) return null;
+  const lignes = storyLignes_(d);
+  const res = {}, reseaux = storyReseaux_(g);
+  reseaux.forEach(function (x) { res[x.r] = storyEtatLigne_(lignes.filter(function (l) { return Number(l.version) === info.v && l.reseau === x.r; })[0]); });
+  const anc = lignes.some(function (l) { return Number(l.version) < info.v && (l.etat === 'reussi' || l.etat === 'simule'); });
+  return { v: info.v, img: info.img ? 1 : 0, mod: info.modifie ? 1 : 0, res: res, anc: anc ? 1 : 0, pat: g.story_patrons_seuls === 'oui' ? 1 : 0,
+    rx: reseaux.map(function (x) { return { r: x.r, sim: x.sim ? 1 : 0, force: x.force ? 1 : 0 }; }), fen: [g.story_debut, g.story_fin] };
+}
+
+/* ---------- Actions ---------- */
+
+/** Aperçu avant confirmation : l'image rangée côté serveur, celle qui sera vraiment publiée (A2). */
+function actStoryApercu_(p, ctx) {
+  const g = reglages_();
+  const d = dateValide_(p.d);
+  if (g.story_patrons_seuls === 'oui' && !ctx.patron) throw err_('La story est réservée aux patrons (réglage).');
+  const info = storyMenu_(d);
+  if (!info.v) throw err_('Publiez d\'abord le menu du jour.');
+  if (!info.img) throw err_('L\'image de la story n\'a pas été rangée avec ce menu : republiez le menu depuis la tablette.');
+  return { v: info.v, img: Utilities.base64Encode(lireOctets_(info.img)), rx: storyReseaux_(g).map(function (x) { return { r: x.r, sim: x.sim ? 1 : 0, force: x.force ? 1 : 0 }; }) };
+}
+
+/**
+ * Publication de la story (A1-A7, B5-B9, B12). p = { d, confirme: true, r?: ['fb'] (réessai explicite d'un réseau en échec) }.
+ * Pas de verrou pendant les appels Meta : on réserve l'état « en cours » sous verrou court, on appelle, on écrit le résultat.
+ */
+function actStoryPublier_(p, ctx) {
+  if (p.confirme !== true) throw err_('Confirmation manquante.');
+  const g = reglages_();
+  if (g.story_patrons_seuls === 'oui' && !ctx.patron) throw err_('La story est réservée aux patrons (réglage).');
+  const d = dateValide_(p.d);
+  if (d !== aujourdhui_()) throw err_('La story ne se publie que pour le menu du jour.');
+  const info = storyMenu_(d);
+  if (!info.v) throw err_('Publiez d\'abord le menu du jour.');
+  if (info.modifie) throw err_('Le menu a été modifié depuis sa publication : republiez-le avant la story.');
+  if (!info.img) throw err_('L\'image de la story n\'a pas été rangée avec ce menu : republiez le menu depuis la tablette.');
+  const heure = Utilities.formatDate(new Date(), TZ, 'HH:mm');
+  if (heure < g.story_debut || heure >= g.story_fin) {
+    alerte_('story_limites', 'Story du menu : tentative hors horaires', 'Bonjour,\n\nUne publication de story a été tentée à ' + heure + ' par « ' + ctx.qui + ' », en dehors de la plage autorisée (' + g.story_debut + '–' + g.story_fin + '). Rien n\'a été publié.\n\nLe module de réservation (' + envStory_() + ')');
+    throw err_('La story se publie entre ' + g.story_debut + ' et ' + g.story_fin + '.');
+  }
+  const reseaux = storyReseaux_(g);
+  if (!reseaux.length) throw err_('Instagram et Facebook sont tous les deux désactivés (réglages).');
+  const reessai = Array.isArray(p.r) ? p.r.filter(function (r) { return r === 'ig' || r === 'fb'; }) : [];
+  if (reseaux.some(function (x) { return !x.sim; }) && !cleMeta_()) throw err_('Aucune clé Meta enregistrée : un patron doit la coller dans l\'écran Instagram.');
+  const out = {}, traites = [];
+  let octets = null;
+  const refus = [];
+  reseaux.forEach(function (x) {
+    if (reessai.length && reessai.indexOf(x.r) < 0) { out[x.r] = storyEtatLigne_(storyLigne_(d + '|' + info.v + '|' + x.r)); return; }
+    let r;
+    try { r = storyReseau_(d, info, x, ctx, g, reessai.indexOf(x.r) >= 0, function () { return octets || (octets = lireOctets_(info.img)); }); }
+    catch (e) { if (!e.utilisateur) throw e; refus.push(e.message); out[x.r] = { e: 'refuse', m: e.message }; return; }   // garde-fou : l'autre réseau continue
+    out[x.r] = r.etat;
+    if (r.traite) traites.push(x.r);
+  });
+  // Tous les réseaux demandés refusés par un garde-fou : message clair à l'écran (rien n'a été tenté).
+  if (refus.length && refus.length === reseaux.filter(function (x) { return !reessai.length || reessai.indexOf(x.r) >= 0; }).length) throw err_(refus[0]);
+  if (traites.length) {
+    CacheService.getScriptCache().remove('mjour:' + d);
+    mailStory_(d, info, out, traites, ctx, octets || lireOctets_(info.img));
+  }
+  return { v: info.v, res: out };
+}
+
+function storyReseau_(d, info, x, ctx, g, reessai, octets) {
+  const cle = d + '|' + info.v + '|' + x.r;
+  // 1. Réservation sous verrou court : unicité (date + version + réseau), garde-fous, état « en cours ».
+  const prep = verrou_(function () {
+    let ex = storyLigne_(cle);
+    if (ex) {
+      if (ex.etat === 'reussi' || ex.etat === 'simule') return { fini: ex };
+      if (ex.etat === 'en_cours' && minutesDepuis_(ex.debut) < 5) return { fini: ex };
+      if (!reessai) return { fini: ex };            // échec ou incertain : jamais de nouvel essai automatique
+    }
+    if (!ex || ex.etat === 'echec') storyGardeFous_(d, x, g, ctx);
+    const now = maintenant_(), avant = ex ? (ex.etat === 'en_cours' ? 'incertain' : ex.etat) : '';
+    if (ex) { storyEcrire_(ex._ligne, { etat: 'en_cours', debut: now, qui: ctx.qui, detail: '' }); ex = storyLigne_(cle); ex.avant = avant; }
+    else {
+      ajouterLigne_(T.STORIES, { cle: cle, date: d, version: String(info.v), reseau: x.r, etat: 'en_cours', debut: now, qui: ctx.qui });
+      ex = storyLigne_(cle);
+    }
+    return { ligne: ex };
+  });
+  if (prep.fini) return { etat: storyEtatLigne_(prep.fini), traite: false };
+  const row = prep.ligne;
+  // 2. Appels (hors verrou).
+  let res;
+  try {
+    if (x.sim) res = storySimuler_(d, info, x, g, octets);
+    else if (x.r === 'ig') res = storyInstagram_(row, g, octets);
+    else res = storyFacebook_(row, g, octets);
+  } catch (e) {
+    res = { etat: e.incertain ? 'incertain' : 'echec', detail: messageStory_(e) };
+    if (e.meta && e.meta.code === 190) alerte_('meta_cle', 'Story du menu : la clé Meta ne fonctionne plus', 'Bonjour,\n\nMeta refuse la clé enregistrée (clé révoquée ou expirée). Les stories ne peuvent plus être publiées.\n\nUn patron doit coller une nouvelle clé dans l\'écran Instagram (connexion patron).\n\nLe module de réservation (' + envStory_() + ')');
+    else if (!e.incertain) alerte_('story_refus', 'Story du menu : publication refusée sur ' + STORY_NOMS_[x.r], 'Bonjour,\n\nLa story du menu du ' + jourLong_(d) + ' n\'a pas été publiée sur ' + STORY_NOMS_[x.r] + ' : ' + res.detail + '.\n\nL\'équipe peut réessayer depuis l\'écran Menu du jour. Si ça recommence, demandez à Claude (conversation Moteur) de regarder.\n\nLe module de réservation (' + envStory_() + ')');
+  }
+  // 3. Résultat.
+  verrou_(function () {
+    const v = { etat: res.etat, fin: maintenant_(), detail: res.detail || '' };
+    if (res.id) v.id_meta = res.id;
+    storyEcrire_(row._ligne, v);
+  });
+  journal_(ctx.qui, 'story_' + x.r, d + ' v' + info.v, res.etat === 'simule' ? 'SIMULATION : ' + res.detail : (x.sim ? 'SIMULATION : ' : '') + libelleEtat_(res) + (res.id ? ' (id ' + res.id + ')' : '') + (res.detail ? ' – ' + res.detail : ''));
+  return { etat: storyEtatLigne_(storyLigne_(cle)), traite: true };
+}
+
+function libelleEtat_(r) { return { reussi: 'publiée', simule: 'aurait publié', echec: 'échec', incertain: 'résultat incertain' }[r.etat] || r.etat; }
+
+/** Message court pour l'écran et le journal, sans aucun texte brut de Meta ni jeton. */
+function messageStory_(e) {
+  if (e && e.utilisateur) return e.message;
+  if (e && e.meta) return (e.incertain ? 'réponse de Meta incomplète' : 'refus de Meta') + ' (code ' + (e.meta.code || e.meta.http) + (e.meta.sous ? '/' + e.meta.sous : '') + ')';
+  return masquer_(e && e.message ? e.message : String(e)).slice(0, 140);
+}
+
+/** B8 : 3 stories par jour au plus par réseau, 10 min minimum entre deux (réglables). Quota Instagram lu au moment de publier. */
+function storyGardeFous_(d, x, g, ctx) {
+  const faites = storyLignes_(d).filter(function (l) { return l.reseau === x.r && (l.etat === (x.sim ? 'simule' : 'reussi') || l.etat === 'en_cours' || l.etat === 'incertain'); });
+  const max = Number(g.story_max_jour) || 3, ecart = Number(g.story_ecart_min) || 10;
+  let motif = '';
+  if (faites.length >= max) motif = max + ' stories par jour au maximum sur ' + STORY_NOMS_[x.r];
+  else if (faites.some(function (l) { return minutesDepuis_(l.fin || l.debut) < ecart; })) motif = ecart + ' minutes minimum entre deux stories sur ' + STORY_NOMS_[x.r];
+  if (motif) {
+    alerte_('story_limites', 'Story du menu : tentative hors limites', 'Bonjour,\n\nUne publication de story a été refusée (' + motif + '), demandée par « ' + ctx.qui + ' ». Rien n\'a été publié.\n\nLe module de réservation (' + envStory_() + ')');
+    throw err_('Refusé : ' + motif + '.');
+  }
+}
+
+/** Simulation (TEST, ou PROD avant la mise en service) : aucun appel Meta. Dépôt réel dans le bucket seulement si le bucket est réglé. */
+function storySimuler_(d, info, x, g, octets) {
+  let detail = 'aurait publié la story sur ' + (x.r === 'ig' ? 'Instagram (compte ' + (igAttendu_(g) || 'non réglé') + ')' : 'Facebook (page ' + (pageAttendue_(g) || (x.force ? 'aucune en TEST' : 'non réglée')) + ')');
+  if (x.r === 'ig') {
+    const gcs = gcsConfig_(g);
+    if (gcs) {
+      gcsJeton_(gcs);
+      const nom = gcs.prefixe + nomAleatoire_() + '.jpg';
+      gcsDeposer_(gcs, nom, octets());
+      try { const l = gcsLienSigne_(gcs, nom, STORY_DUREE_LIEN_); detail += ' ; image déposée (' + nom + ', lien valable jusqu\'à ' + l.expire + ') puis effacée'; }
+      finally { supprimerOuAlerter_(gcs, nom); }
+    } else detail += ' ; pas de dépôt (bucket non réglé)';
+  }
+  return { etat: 'simule', detail: detail };
+}
+
+function supprimerOuAlerter_(gcs, nom) {
+  try { gcsSupprimer_(gcs, nom); }
+  catch (e) {
+    alerte_('bucket', 'Story du menu : image restée dans le bucket', 'Bonjour,\n\nL\'image ' + nom + ' n\'a pas pu être effacée du bucket après la story. La règle du bucket l\'effacera au bout d\'1 jour.\n\nLe module de réservation (' + envStory_() + ')');
+  }
+}
+
+/** Instagram (B6, B7) : conteneur STORIES depuis le lien signé ; image effacée dès FINISHED ou échec ; conteneur réutilisé au réessai. */
+function storyInstagram_(row, g, octets) {
+  const ig = igAttendu_(g), cle = cleMeta_();
+  if (!/^\d+$/.test(ig)) throw err_('Réglage meta_ig_id manquant.');
+  let cont = row.conteneur && minutesDepuis_(row.conteneur_le) < 23 * 60 ? row.conteneur : '';
+  if (cont) {
+    // Réessai : où en est le conteneur déjà créé ?
+    const st = statutConteneur_(cont, cle);
+    if (st === 'PUBLISHED') return { etat: 'reussi', id: 'conteneur ' + cont, detail: 'publication confirmée par Meta' };
+    if (st !== 'FINISHED') cont = '';
+  }
+  const lim = metaAppel_('get', '/' + ig + '/content_publishing_limit', { fields: 'quota_usage,config' }, cle);
+  const q = (lim.data || [])[0] || {};
+  if (q.config && Number(q.quota_usage) >= Number(q.config.quota_total)) throw err_('quota de publication Instagram atteint');
+  if (!cont) {
+    const gcs = gcsConfig_(g);
+    if (!gcs) throw err_('bucket non réglé (gcs_bucket, gcs_compte_service)');
+    gcsJeton_(gcs);
+    const nom = gcs.prefixe + nomAleatoire_() + '.jpg';
+    gcsDeposer_(gcs, nom, octets());
+    let statut = '';
+    try {
+      const lien = gcsLienSigne_(gcs, nom, STORY_DUREE_LIEN_);
+      journal_('story', 'story_image', nom, 'lien signé valable jusqu\'à ' + lien.expire);
+      const c = metaAppel_('post', '/' + ig + '/media', { media_type: 'STORIES', image_url: lien.url }, cle);
+      cont = String(c.id || '');
+      if (!/^\d+$/.test(cont)) throw err_('Instagram n\'a pas renvoyé de conteneur');
+      verrou_(function () { storyEcrire_(row._ligne, { conteneur: cont, conteneur_le: maintenant_() }); });
+      statut = attendreConteneur_(cont, cle);
+    } finally { supprimerOuAlerter_(gcs, nom); }   // dès FINISHED ou en échec, avant la publication
+    if (statut !== 'FINISHED') throw err_('Instagram n\'a pas pu préparer l\'image (' + (statut || 'délai dépassé') + ')');
+  }
+  const r = metaAppel_('post', '/' + ig + '/media_publish', { creation_id: cont }, cle);
+  return { etat: 'reussi', id: String(r.id || '') };
+}
+
+function statutConteneur_(cont, cle) { return String((metaAppel_('get', '/' + cont, { fields: 'status_code' }, cle) || {}).status_code || ''); }
+
+function attendreConteneur_(cont, cle) {
+  for (let i = 0; i < 15; i++) {
+    const st = statutConteneur_(cont, cle);
+    if (st === 'FINISHED' || st === 'ERROR' || st === 'EXPIRED' || st === 'PUBLISHED') return st;
+    Utilities.sleep(2000);
+  }
+  return '';
+}
+
+/** Facebook (C, B3, B7) : jeton de la seule page attendue ; photo non publiée réutilisée (< 23 h) ; incertain si pas de réponse claire. */
+function storyFacebook_(row, g, octets) {
+  const page = pageAttendue_(g), cle = cleMeta_();
+  if (!/^\d+$/.test(page)) throw err_('Réglage meta_page_id manquant (PROD seulement).');
+  let jp = secret_(String((metaAppel_('get', '/' + page, { fields: 'access_token' }, cle) || {}).access_token || ''));
+  if (!jp) throw err_('Meta n\'a pas donné l\'accès à la page');
+  try {
+    let photo = row.photo_id && minutesDepuis_(row.photo_le) < 23 * 60 ? row.photo_id : '';
+    if (photo && row.avant === 'incertain') {
+      const vu = storyFacebookVue_(page, jp, photo);
+      if (vu) return { etat: 'reussi', id: vu, detail: 'story retrouvée sur la page (vérification)' };
+    }
+    if (!photo) {
+      const ph = metaAppel_('post', '/' + page + '/photos', { published: 'false', source: Utilities.newBlob(octets(), 'image/jpeg', 'menu-du-jour.jpg') }, jp);
+      photo = String(ph.id || '');
+      if (!/^\d+$/.test(photo)) throw err_('Facebook n\'a pas renvoyé de photo');
+      verrou_(function () { storyEcrire_(row._ligne, { photo_id: photo, photo_le: maintenant_() }); });
+    }
+    let r;
+    try { r = metaAppel_('post', '/' + page + '/photo_stories', { photo_id: photo }, jp); }
+    catch (e) { if (e.incertain) e.message = 'réponse incomplète'; throw e; }
+    if (!r || r.success !== true) { const x = new Error('réponse de Facebook incomplète'); x.incertain = true; throw x; }
+    return { etat: 'reussi', id: String(r.post_id || '') };
+  } finally { jp = null; }
+}
+
+/** Vérification d'un statut « incertain » : la story est-elle apparue sur la page depuis l'essai ? */
+function storyFacebookVue_(page, jp, photo) {
+  // La story de l'essai est celle faite avec notre photo non publiée (media_id = photo_id) : pas de confusion avec une story plus ancienne.
+  const r = metaAppel_('get', '/' + page + '/stories', { fields: 'post_id,media_id,creation_time,status' }, jp);
+  const s = (r.data || []).filter(function (x) { return String(x.media_id) === String(photo); })[0];
+  return s ? String(s.post_id || 'vérifiée') : '';
+}
+
+/** Vérification sur demande (bouton « Vérifier » d'un réseau incertain) : ne publie rien. */
+function actStoryVerifier_(p, ctx) {
+  const g = reglages_(), d = dateValide_(p.d), info = storyMenu_(d);
+  const r = p.r === 'fb' ? 'fb' : 'ig';
+  const row = storyLigne_(d + '|' + info.v + '|' + r);
+  if (!row || (row.etat !== 'incertain' && !(row.etat === 'en_cours' && minutesDepuis_(row.debut) >= 5))) return storyEtatLigne_(row);
+  const x = storyReseaux_(g).filter(function (y) { return y.r === r; })[0];
+  if (!x || x.sim) return storyEtatLigne_(row);
+  const cle = cleMeta_();
+  let vu = '';
+  if (r === 'fb' && row.photo_id) {
+    let jp = secret_(String((metaAppel_('get', '/' + pageAttendue_(g), { fields: 'access_token' }, cle) || {}).access_token || ''));
+    try { vu = storyFacebookVue_(pageAttendue_(g), jp, row.photo_id); } finally { jp = null; }
+  } else if (r === 'ig' && row.conteneur && statutConteneur_(row.conteneur, cle) === 'PUBLISHED') vu = 'conteneur ' + row.conteneur;
+  if (vu) {
+    verrou_(function () { storyEcrire_(row._ligne, { etat: 'reussi', id_meta: vu, fin: maintenant_(), detail: 'retrouvée à la vérification' }); });
+    journal_(ctx.qui, 'story_' + r, d + ' v' + info.v, 'vérification : story bien publiée (id ' + vu + ')');
+    CacheService.getScriptCache().remove('mjour:' + d);
+  } else journal_(ctx.qui, 'story_' + r, d + ' v' + info.v, 'vérification : aucune story trouvée, réessai possible');
+  return storyEtatLigne_(storyLigne_(row.cle));
+}
+
+/** A7 : mail immédiat aux patrons, avec l'image, qui l'a publiée, et le résultat par réseau. */
+function mailStory_(d, info, out, traites, ctx, octets) {
+  try {
+    const dest = lireTout_(T.ADMINS).filter(function (a) { return a.actif === 'oui'; }).map(function (a) { return a.email; }).join(', ');
+    if (!dest) return;
+    const sim = traites.every(function (r) { return out[r] && out[r].e === 'simule'; });
+    const lignes = Object.keys(out).map(function (r) {
+      const e = out[r];
+      return '- ' + STORY_NOMS_[r] + ' : ' + (e ? libelleEtat_({ etat: e.e }) + (e.id ? ' (id ' + e.id + ')' : '') + (e.m ? ' – ' + e.m : '') : 'pas encore');
+    });
+    envoyerMail_(dest, (sim ? '[SIMULATION] ' : '') + 'Story du menu du ' + jourLong_(d) + (info.v > 1 ? ' (corrigé)' : ''),
+      'Bonjour,\n\nStory du menu du ' + jourLong_(d) + ' (version ' + info.v + '), demandée par « ' + ctx.qui + ' » :\n\n' + lignes.join('\n') +
+      '\n\nL\'image publiée est en pièce jointe.' + (sim ? '\n\nSIMULATION : rien n\'a été publié sur Instagram ni sur Facebook.' : '\n\nPour retirer une story : à la main dans l\'app Instagram et dans Facebook (ou Meta Business Suite).') + '\n\nLe module de réservation (' + envStory_() + ')',
+      false, { nom: reglages_().nom_menu, pj: { nom: 'story-' + d + '.jpg', b64: Utilities.base64Encode(octets), type: 'image/jpeg' } });
+  } catch (e) { console.error('Mail story : ' + masquer_(e && e.message)); }
+}
+
+/* ---------- Écran patron « Instagram » : clé en écriture seule, état, déconnexion (B3, B10, B12) ---------- */
+function actMetaEtat_() {
+  const g = reglages_(), up = PropertiesService.getUserProperties();
+  const le = up.getProperty('META_CLE_LE') || '';
+  const sh = onglet_(T.STORIES), n = sh.getLastRow();
+  const hist = n < 2 ? [] : sh.getRange(Math.max(2, n - 19), 1, Math.min(20, n - 1), COLS.Stories.length).getDisplayValues().map(function (l) {
+    const o = {}; COLS.Stories.forEach(function (c, i) { o[c] = lireCellule_(l[i]); });
+    return { d: o.date, v: Number(o.version), r: o.reseau, e: o.etat, le: o.fin || o.debut, par: o.qui, id: o.id_meta, m: o.detail };
+  }).reverse();
+  return { env: envStory_(), cle: !!up.getProperty('META_CLE'), le: le, attendu: /^\d+$/.test(String(g.meta_utilisateur || '')) ? 1 : 0,
+    ig: /^\d+$/.test(igAttendu_(g)) ? 1 : 0, page: /^\d+$/.test(pageAttendue_(g)) ? 1 : 0, gcs: gcsConfig_(g) ? 1 : 0,
+    rx: storyReseaux_(g).map(function (x) { return { r: x.r, sim: x.sim ? 1 : 0, force: x.force ? 1 : 0 }; }), sim: g.story_simulation !== 'non' ? 1 : 0, hist: hist };
+}
+
+/** Enregistre la clé collée par un patron : refusée si /me n'est pas l'utilisateur système attendu, ou si elle voit trop (B12, B2). */
+function actMetaCle_(p, ctx) {
+  const cle = String(p.cle || '').trim();
+  if (!/^[A-Za-z0-9_\-.|]{40,800}$/.test(cle)) throw err_('Ce texte ne ressemble pas à une clé Meta : copiez-la en entier depuis « Générer un token ».');
+  secret_(cle);
+  const g = reglages_(), attendu = String(g.meta_utilisateur || '').trim();
+  if (!/^\d+$/.test(attendu)) throw err_('Réglage « meta_utilisateur » manquant (numéro de l\'utilisateur système attendu pour ' + envStory_().toUpperCase() + ') : rien n\'est enregistré.');
+  let moi;
+  try { moi = metaAppel_('get', '/me', { fields: 'id' }, cle); }
+  catch (e) { journal_(ctx.qui, 'meta_cle_refusee', '', 'Meta ne reconnaît pas la clé'); throw err_('Meta ne reconnaît pas cette clé : rien n\'est enregistré.'); }
+  if (String(moi.id) !== attendu) {
+    journal_(ctx.qui, 'meta_cle_refusee', '', 'clé d\'un autre utilisateur que celui attendu pour ' + envStory_());
+    throw err_('Cette clé n\'est pas celle de l\'utilisateur système attendu pour ' + envStory_().toUpperCase() + ' : rien n\'est enregistré.');
+  }
+  const c = controleMeta_(cle, g);
+  if (c.hors.length || c.perimetre) {
+    journal_(ctx.qui, 'meta_cle_refusee', '', (c.hors.length ? 'autorisations hors liste : ' + c.hors.join(', ') : '') + (c.perimetre ? ' ' + c.perimetre : ''));
+    throw err_('Clé refusée : ' + (c.hors.length ? 'elle a des autorisations hors de la liste fermée (' + c.hors.join(', ') + ')' : c.perimetre) + '. Rien n\'est enregistré.');
+  }
+  const up = PropertiesService.getUserProperties();
+  up.setProperty('META_CLE', cle);
+  up.setProperty('META_CLE_LE', maintenant_());
+  journal_(ctx.qui, 'meta_cle', '', 'clé enregistrée (utilisateur système attendu ; autorisations : ' + c.accordees.join(', ') + (c.tolerees.length ? ' ; tolérées : ' + c.tolerees.join(', ') : '') + ')');
+  return actMetaEtat_();
+}
+
+function actMetaDeconnecter_(p, ctx) {
+  if (p.confirme !== true) throw err_('Confirmation manquante.');
+  const up = PropertiesService.getUserProperties();
+  up.deleteProperty('META_CLE');
+  up.deleteProperty('META_CLE_LE');
+  journal_(ctx.qui, 'meta_deconnexion', '', 'clé Meta effacée (Instagram et Facebook déconnectés)');
+  return actMetaEtat_();
+}
+
+/** C1 + périmètre (B2) : autorisations dans la liste fermée ; la clé ne voit que la page attendue (aucune en TEST) et le compte Instagram attendu. */
+function controleMeta_(cle, g) {
+  const perms = metaAppel_('get', '/me/permissions', {}, cle);
+  const accordees = (perms.data || []).filter(function (x) { return x.status === 'granted'; }).map(function (x) { return String(x.permission); });
+  const hors = accordees.filter(function (x) { return META_AUTORISEES_.indexOf(x) < 0 && META_TOLEREES_.indexOf(x) < 0; });
+  const tolerees = accordees.filter(function (x) { return META_TOLEREES_.indexOf(x) >= 0; });
+  const page = pageAttendue_(g), ig = igAttendu_(g);
+  // Sans pages_show_list la clé ne peut pas lister de page : rien à compter (noté au journal).
+  const listable = accordees.indexOf('pages_show_list') >= 0;
+  const pages = listable ? (metaAppel_('get', '/me/accounts', { fields: 'id,instagram_business_account' }, cle).data || []) : [];
+  const autres = pages.filter(function (x) { return String(x.id) !== page; }).length;
+  const igAutres = pages.filter(function (x) { return x.instagram_business_account && String(x.instagram_business_account.id) !== ig; }).length;
+  let perimetre = '';
+  if (autres) perimetre = 'elle voit ' + autres + ' page(s) Facebook en plus de celle attendue' + (envStory_() === 'test' ? ' (aucune page attendue en TEST)' : '');
+  if (igAutres) perimetre += (perimetre ? ' ; ' : '') + 'elle voit un autre compte Instagram que celui attendu';
+  return { accordees: accordees, hors: hors, tolerees: tolerees, perimetre: perimetre, listable: listable };
+}
+
+/** Nuit : C1 (autorisations), périmètre, C2 (clé à changer), bucket vide, images anciennes. */
+function controlesStoryNuit_() {
+  const g = reglages_(), cle = cleMeta_(), env = envStory_();
+  if (cle) {
+    let c = null;
+    try { c = controleMeta_(cle, g); }
+    catch (e) {
+      if (e.meta && (e.meta.code === 190 || e.meta.http === 401)) alerte_('meta_cle', 'Story du menu : la clé Meta ne fonctionne plus', 'Bonjour,\n\nLe contrôle de cette nuit montre que Meta refuse la clé enregistrée (révoquée ou expirée). Un patron doit coller une nouvelle clé dans l\'écran Instagram.\n\nLe module de réservation (' + env + ')');
+      else throw new Error('contrôle Meta impossible : ' + messageStory_(e));
+    }
+    if (c) {
+      if (c.hors.length) alerte_('meta_autorisations', 'Story du menu : autorisation Meta inattendue', 'Bonjour,\n\nLa clé Meta a des autorisations hors de la liste fermée : ' + c.hors.join(', ') + '.\n\nÀ faire : révoquer la clé chez Meta (Utilisateurs système), puis « Déconnecter » dans l\'écran Instagram, et prévenir Sécurité.\n\nLe module de réservation (' + env + ')');
+      if (c.perimetre) alerte_('meta_perimetre', 'Story du menu : la clé Meta voit trop de choses', 'Bonjour,\n\nContrôle de périmètre de cette nuit : ' + c.perimetre + '.\n\nÀ faire : retirer les éléments en trop à l\'utilisateur système chez Meta, ou révoquer la clé et « Déconnecter ».\n\nLe module de réservation (' + env + ')');
+      journal_('nuit', 'meta_controle', '', (c.hors.length || c.perimetre ? 'ANOMALIE' : 'ok') + (c.tolerees.length ? ' (tolérées : ' + c.tolerees.join(', ') + ')' : ''));
+    }
+    const le = PropertiesService.getUserProperties().getProperty('META_CLE_LE') || '';
+    if (le && ajouterJours_(le.slice(0, 10), 182 - 14) <= aujourdhui_()) {
+      alerte_('meta_cle_age', 'Story du menu : clé Meta à changer', 'Bonjour,\n\nLa clé Meta a été posée le ' + le.slice(0, 10) + '. Elle doit être changée tous les 6 mois, donc avant le ' + ajouterJours_(le.slice(0, 10), 182) + '.\n\nÀ faire par Benjamin : générer une nouvelle clé chez Meta (même liste d\'autorisations), la coller dans l\'écran Instagram, puis révoquer l\'ancienne.\n\nLe module de réservation (' + env + ')');
+    }
+  }
+  const gcs = gcsConfig_(g);
+  if (gcs) {
+    gcsJeton_(gcs);
+    const n = gcsNbObjets_(gcs);
+    if (n) alerte_('bucket', 'Story du menu : image restée dans le bucket', 'Bonjour,\n\nLe contrôle de cette nuit trouve ' + n + ' image(s) dans le bucket (' + gcs.prefixe + '). Elles auraient dû être effacées après la story ; la règle du bucket les effacera au bout d\'1 jour.\n\nLe module de réservation (' + env + ')');
+  }
+  // Images de story gardées 14 jours sur le Drive du module.
+  const id = prop_('DOSSIER_STORIES');
+  if (id) {
+    const limite = Date.now() - 14 * 86400000;
+    (Drive.Files.list({ q: "'" + id + "' in parents and trashed = false", fields: 'files(id,createdTime)', pageSize: 200 }).files || []).forEach(function (f) {
+      if (new Date(f.createdTime).getTime() < limite) Drive.Files.update({ trashed: true }, f.id);
+    });
+  }
+}
+
 /* =============================== Garde-fous =============================== */
 
 /** Limites des formulaires publics : champ piège, plafond horaire global, alerte mail en cas d'abus. */
@@ -1185,8 +1866,8 @@ function alerte_(type, sujet, corps) {
     if (prop_(cle) === jour) return;
     propSet_(cle, jour);
     const dest = reglages_().alerte_mail || Session.getEffectiveUser().getEmail();
-    envoyerMail_(dest, sujet, corps, false);
-  } catch (e) { console.error('Alerte impossible : ' + e); }
+    envoyerMail_(dest, masquer_(sujet), masquer_(corps), false);
+  } catch (e) { console.error('Alerte impossible : ' + masquer_(e)); }
 }
 
 /* =============================== Sauvegardes, purge, nettoyage =============================== */
@@ -1372,7 +2053,7 @@ function envoyerMail_(a, sujet, corps, pourClient, opt) {
     const b = 'bds' + Utilities.getUuid().replace(/-/g, '');
     lignes.push('Content-Type: multipart/mixed; boundary="' + b + '"', '', '--' + b);
     Array.prototype.push.apply(lignes, texte);
-    lignes.push('--' + b, 'Content-Type: application/pdf; name="' + opt.pj.nom + '"', 'Content-Disposition: attachment; filename="' + opt.pj.nom + '"',
+    lignes.push('--' + b, 'Content-Type: ' + (opt.pj.type || 'application/pdf') + '; name="' + opt.pj.nom + '"', 'Content-Disposition: attachment; filename="' + opt.pj.nom + '"',
       'Content-Transfer-Encoding: base64', '', opt.pj.b64.replace(/(.{76})/g, '$1\r\n'), '--' + b + '--');
   } else Array.prototype.push.apply(lignes, texte);
   const raw = Utilities.base64EncodeWebSafe(lignes.join('\r\n'), Utilities.Charset.UTF_8);
@@ -1395,7 +2076,7 @@ function installer_() {
   const f1 = ss.getSheetByName('Feuille 1') || ss.getSheetByName('Sheet1');
   if (f1 && f1.getLastRow() === 0) ss.deleteSheet(f1);
   const existants = lireReglagesBruts_();
-  Object.keys(REGLAGES).forEach(function (k) { if (!(k in existants)) ajouterLigne_(T.REGLAGES, { cle: k, valeur: REGLAGES[k][0], description: REGLAGES[k][2] }); });
+  Object.keys(REGLAGES).forEach(function (k) { if (!(k in existants)) ajouterLigne_(T.REGLAGES, { cle: k, valeur: defautReglage_(k), description: REGLAGES[k][2] }); });
   // Premier patron : le propriétaire du compte, si la liste est vide.
   if (!lireTout_(T.ADMINS).length) {
     ajouterLigne_(T.ADMINS, { email: Session.getEffectiveUser().getEmail().toLowerCase(), nom: 'Compte BBV', actif: 'oui', ajoute_le: maintenant_(), ajoute_par: 'installation' });
@@ -1473,7 +2154,7 @@ function ecrireResa_(r) {
 
 /** Journal des actions : heure, qui (patron ou appareil), action, réservation, détail. */
 function journal_(qui, action, id, detail) {
-  try { ajouterLigne_(T.JOURNAL, { horodatage: maintenant_(), qui: qui || '', action: action, id: id || '', detail: detail || '' }); }
+  try { ajouterLigne_(T.JOURNAL, { horodatage: maintenant_(), qui: masquer_(qui || ''), action: action, id: masquer_(id || ''), detail: masquer_(detail || '') }); }
   catch (e) { console.error('Journal : ' + e); }
 }
 
@@ -1515,13 +2196,19 @@ function reglages_() {
   const c = cache.get('reglages');
   if (c) return JSON.parse(c);
   const o = {};
-  Object.keys(REGLAGES).forEach(function (k) { o[k] = REGLAGES[k][0]; });
+  Object.keys(REGLAGES).forEach(function (k) { o[k] = defautReglage_(k); });
   const bruts = lireReglagesBruts_();
   Object.keys(REGLAGES).forEach(function (k) {
     if (k in bruts) { try { o[k] = valeurReglage_(REGLAGES[k][1], bruts[k]); } catch (e) { /* valeur invalide : défaut gardé */ } }
   });
   cache.put('reglages', JSON.stringify(o), 600);
   return o;
+}
+
+/** Valeur par défaut d'un réglage. « Facebook actif » : non en PROD (B13) ; oui en TEST, où Facebook est de toute façon forcé en simulation (B12). */
+function defautReglage_(k) {
+  if (k === 'facebook_actif') return prop_('ENV') === 'prod' ? 'non' : 'oui';
+  return REGLAGES[k][0];
 }
 
 function versionReglages_() { return prop_('REGLAGES_V') || '0'; }

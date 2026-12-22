@@ -324,6 +324,13 @@
     var g = reglages();
     if (g.jo.split(',').indexOf(String(jourSemaine(date))) < 0 || (g.fe || '').split(',').indexOf(date) >= 0) app.appendChild(el('div', { class: 'info', text: 'Jour normalement fermé.' }));
     var ja = jourAffiche();
+    var mj = S.jour.mj;
+    if (mj && mj.pub && mj.rap && mj.sto === 0 && date === auj) {
+      var n = new Date(), hm = ('0' + n.getHours()).slice(-2) + ':' + ('0' + n.getMinutes()).slice(-2);
+      if (hm >= mj.rap) app.appendChild(el('div', { class: 'avert', style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' },
+        el('span', { text: 'Le menu du midi est publié, mais pas encore la story Instagram / Facebook.' }),
+        el('button', { class: 'act', text: 'Publier la story', onclick: function () { aller('#/menu'); } })));
+    }
     var mjb = blocMenuMidi(S.jour.mj, date);
     if (mjb) app.appendChild(mjb);
     app.appendChild(el('main', { class: 'jour' }, blocService(ja, 'm', 'Midi'), blocService(ja, 's', 'Soir')));
@@ -581,7 +588,7 @@
     var page = el('div', { class: 'page' });
     app.appendChild(page);
     if (!S.session) return connexion(page);
-    var tabs = [['appareils', 'Appareils'], ['patrons', 'Patrons'], ['reglages', 'Réglages'], ['carte', 'La carte'], ['boissons', 'Boissons du midi'], ['sauvegardes', 'Sauvegardes'], ['donnees', 'Données personnelles']];
+    var tabs = [['appareils', 'Appareils'], ['patrons', 'Patrons'], ['reglages', 'Réglages'], ['carte', 'La carte'], ['boissons', 'Boissons du midi'], ['instagram', 'Instagram'], ['sauvegardes', 'Sauvegardes'], ['donnees', 'Données personnelles']];
     onglet = onglet || 'appareils';
     page.appendChild(el('div', { class: 'onglets' }, tabs.map(function (t) {
       return el('button', { class: 'puce' + (t[0] === onglet ? ' on' : ''), text: t[1], onclick: function () { aller('#/patron/' + t[0]); } });
@@ -591,7 +598,7 @@
     page.appendChild(el('p', { class: 'aide', text: 'Connecté : ' + S.session.email }));
     var zone = el('div', { class: 'panneau' }, el('div', { class: 'squelette', text: 'Chargement…' }));
     page.appendChild(zone);
-    ({ appareils: ongAppareils, patrons: ongPatrons, reglages: ongReglages, carte: ongCarte, boissons: ongBoissons, sauvegardes: ongSauvegardes, donnees: ongDonnees }[onglet] || ongAppareils)(zone);
+    ({ appareils: ongAppareils, patrons: ongPatrons, reglages: ongReglages, carte: ongCarte, boissons: ongBoissons, instagram: ongInstagram, sauvegardes: ongSauvegardes, donnees: ongDonnees }[onglet] || ongAppareils)(zone);
   }
 
   function connexion(page) {
@@ -831,6 +838,8 @@
     var r = MS.data || {};
     if (r.jours && String(r.jours).split(',').indexOf(String(jourSemaine(d))) < 0) page.appendChild(el('div', { class: 'avert', text: 'Ce jour n\'est normalement pas un jour de menu du midi.' }));
     page.appendChild(el('p', { id: 'menu-statut', class: 'aide', text: statutMenuTexte() }));
+    var bs = blocStory(r, d);
+    if (bs) page.appendChild(bs);
     var max = r.max || 5;
     RUB.forEach(function (R) {
       var k = R[0], bloc = el('div', { class: 'panneau' }, el('h3', { text: R[1] }));
@@ -1058,15 +1067,21 @@
         var d = MS.d, m = copieMenu(MS.m);
         majStatutMenu('Publication en cours… (fabrication du PDF)');
         window.BDSMenu.versPdf(menu).then(function (pdf) {
+          // v2.6 : image de la story (1080 × 1920), fabriquée maintenant et rangée par le serveur avec cette version (B5)
+          majStatutMenu('Publication en cours… (image de la story)');
+          return window.BDSMenu.versStory(menu).then(function (st) { return { pdf: pdf, st: st }; }, function () { return { pdf: pdf, st: null }; });
+        }).then(function (x) {
           majStatutMenu('Publication en cours… (envoi)');
           // Retire de la file un brouillon en attente : la publication enregistre le même menu.
           fileEcrire(fileLire().filter(function (o) { return !(o.a === 'menuEnregistrer' && o.p.d === d); }));
-          var q = { d: d, m: m, pdf: pdf.base64, confirme: true }; if (pdf.sansBoissons) q.bx = true;
+          var q = { d: d, m: m, pdf: x.pdf.base64, confirme: true }; if (x.pdf.sansBoissons) q.bx = true;
+          if (x.st) q.img = x.st.base64;
           return appel('menuPublier', q);
         }).then(function (res) {
           lsDel('menubrouillon:' + d);
           toast((res.corrige ? 'Menu corrigé et republié' : 'Menu publié') + (res.mail ? ' ; PDF envoyé pour l\'impression.' : '.'), 6000);
           if (res.avertissement) toast(res.avertissement, 9000);
+          if (res.avertStory) toast(res.avertStory, 9000);
           if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
         }, function (e) {
           majStatutMenu(statutMenuTexte());
@@ -1093,6 +1108,120 @@
           } })));
       });
     }).catch(function (e) { vider(zone).appendChild(el('div', { class: 'msg-err', text: e.message })); });
+  }
+
+  /* ---------- Story Instagram et Facebook (bloc 7, v2.6) ---------- */
+  var NOMS_RX = { ig: 'Instagram', fb: 'Facebook' };
+  function etatStory(x, rx) {
+    if (!x) return 'pas encore publiée' + (rx && rx.sim ? ' (simulation)' : '');
+    var h = heureDe(x.le);
+    return { reussi: 'publiée à ' + h + (x.id ? ' (n° ' + x.id + ')' : ''), simule: 'SIMULATION à ' + h + ' : aurait publié', echec: 'échec à ' + h + (x.m ? ' : ' + x.m : ''),
+      incertain: 'résultat incertain à ' + h + ' : vérifiez avant de réessayer', en_cours: 'en cours depuis ' + h + '…', refuse: 'refusée : ' + (x.m || '') }[x.e] || x.e;
+  }
+
+  /** Bloc « Story » de l'écran Menu : seulement pour le menu publié du jour. */
+  function blocStory(r, d) {
+    var s = r.story;
+    if (!s || d !== aujourdhui() || !r.menu || !r.menu.publie) return null;
+    var b = el('div', { class: 'panneau' }, el('h3', { text: 'STORY INSTAGRAM / FACEBOOK' }));
+    if (!s.rx.length) { b.appendChild(el('p', { class: 'aide', text: 'Instagram et Facebook sont désactivés (réglages patron).' })); return b; }
+    s.rx.forEach(function (x) {
+      var e = s.res[x.r];
+      b.appendChild(el('div', { class: 'ligne' }, el('div', null, el('b', { text: NOMS_RX[x.r] + (x.force ? ' (simulation en TEST)' : x.sim ? ' (simulation)' : '') }),
+        el('div', { class: e && (e.e === 'echec' || e.e === 'incertain') ? 'msg-err' : 'aide', text: etatStory(e, x) })),
+        e && e.e === 'incertain' ? el('button', { class: 'act', text: 'Vérifier', onclick: function () { verifierStory(d, x.r); } }) : null));
+    });
+    var faits = s.rx.filter(function (x) { return s.res[x.r]; });
+    var aRefaire = s.rx.filter(function (x) { var e = s.res[x.r]; return e && (e.e === 'echec' || e.e === 'incertain'); }).map(function (x) { return x.r; });
+    if (s.anc) b.appendChild(el('div', { class: 'avert', text: 'Le menu a été corrigé après une story : publiez la story corrigée, puis supprimez l\'ancienne à la main dans l\'app Instagram et sur Facebook (l\'appli ne peut pas le faire).' }));
+    if (s.mod || (r.menu && r.menu.statut === 'modifie')) { b.appendChild(el('p', { class: 'aide', text: 'Le menu a été modifié depuis sa publication : republiez-le d\'abord.' })); return b; }
+    if (!s.img) { b.appendChild(el('p', { class: 'msg-err', text: 'L\'image de la story n\'a pas été rangée avec ce menu : republiez le menu.' })); return b; }
+    if (s.pat && !S.session) { b.appendChild(el('p', { class: 'aide', text: 'La story est réservée aux patrons (réglage).' })); return b; }
+    var jj = d.slice(8, 10) + '/' + d.slice(5, 7);
+    if (!faits.length) b.appendChild(el('button', { class: 'btn principal', text: s.anc ? 'Publier la story corrigée' : 'Publier le menu du ' + jj + ' en story', onclick: function () { confirmerStory(d, s, null); } }));
+    else if (faits.length < s.rx.length) {
+      var reste = s.rx.filter(function (x) { return !s.res[x.r]; }).map(function (x) { return x.r; });
+      b.appendChild(el('button', { class: 'btn', text: 'Publier aussi sur ' + reste.map(function (k) { return NOMS_RX[k]; }).join(' et '), onclick: function () { confirmerStory(d, s, reste); } }));
+    }
+    aRefaire.forEach(function (k) {
+      b.appendChild(el('button', { class: 'btn', style: 'margin-left:8px', text: 'Réessayer ' + NOMS_RX[k], onclick: function () { confirmerStory(d, s, [k]); } }));
+    });
+    b.appendChild(el('p', { class: 'aide', text: 'Possible de ' + s.fen[0].replace(':', 'h') + ' à ' + s.fen[1].replace(':', 'h') + '. Une seule demande à la fois : la story ne passe pas par la file d\'envoi hors connexion.' }));
+    return b;
+  }
+
+  /** Confirmation (A2) : l'image renvoyée par le serveur, celle qui sera vraiment publiée. Pas de file d'envoi (B7). */
+  function confirmerStory(d, s, reseaux) {
+    var zone = el('div', { class: 'squelette', text: 'Chargement de l\'image…' });
+    var btn = el('button', { class: 'btn principal', text: 'Publier la story', disabled: true });
+    var m = modale([el('h2', { text: 'Publier la story ?' }), zone,
+      el('div', { class: 'pied' }, el('div', { class: 'droite' }, el('button', { class: 'btn', text: 'Retour', onclick: function () { m.fermer(); } }), btn))]);
+    appel('storyApercu', { d: d }).then(function (a) {
+      var rx = a.rx.filter(function (x) { return !reseaux || reseaux.indexOf(x.r) >= 0; });
+      var vrais = rx.filter(function (x) { return !x.sim; }), sims = rx.filter(function (x) { return x.sim; });
+      vider(zone).className = '';
+      zone.appendChild(el('img', { src: 'data:image/jpeg;base64,' + a.img, alt: 'Image de la story', style: 'display:block;max-height:52vh;max-width:100%;margin:0 auto 10px;border:1px solid #ddd3b8;border-radius:6px' }));
+      if (vrais.length) zone.appendChild(el('div', { class: 'avert', text: 'Cette image va être publiée en story ' + vrais.map(function (x) { return x.r === 'ig' ? 'sur le compte Instagram ' + (C.env === 'test' ? '@bistrotdesainte.test (compte de test, sans abonnés)' : '@bistrotdesainte') : 'sur la page Facebook Bistrot de Sainté'; }).join(' et ') +
+        ', visible par tous les abonnés pendant 24 h. Elle ne pourra être retirée qu\'à la main depuis ' + vrais.map(function (x) { return x.r === 'ig' ? 'l\'app Instagram' : 'Facebook (ou Meta Business Suite)'; }).join(' et ') + '.' }));
+      if (sims.length) zone.appendChild(el('div', { class: 'info', text: 'SIMULATION pour ' + sims.map(function (x) { return NOMS_RX[x.r]; }).join(' et ') + ' : rien ne sera publié, le journal notera « aurait publié ».' }));
+      zone.appendChild(el('p', { class: 'aide', text: 'Un mail avec l\'image et le résultat part aux patrons.' }));
+      btn.disabled = false;
+      btn.onclick = function () {
+        btn.disabled = true; btn.textContent = 'Publication…';
+        var p = { d: d, confirme: true }; if (reseaux) p.r = reseaux;
+        appel('storyPublier', p).then(function (res) {
+          m.fermer();
+          toast(Object.keys(res.res).map(function (k) { return NOMS_RX[k] + ' : ' + etatStory(res.res[k]); }).join(' · '), 9000);
+          if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
+        }, function (e) {
+          m.fermer();
+          toast(e.reseau ? 'Pas de réponse du serveur : ne réessayez pas tout de suite, rouvrez l\'écran Menu pour voir le résultat.' : e.message, 9000);
+          if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
+        });
+      };
+    }).catch(function (e) { vider(zone).appendChild(el('div', { class: 'msg-err', text: e.message })); zone.className = ''; });
+  }
+
+  function verifierStory(d, r) {
+    appel('storyVerifier', { d: d, r: r }).then(function (x) {
+      toast(NOMS_RX[r] + ' : ' + (x && x.e === 'reussi' ? 'la story est bien publiée.' : 'aucune story trouvée, vous pouvez réessayer.'), 7000);
+      if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
+    }).catch(function (e) { toast(e.message, 7000); });
+  }
+
+  /* ---------- Patron : Instagram et Facebook (clé en écriture seule, état, déconnexion) ---------- */
+  function ongInstagram(zone) {
+    appel('metaEtat', {}).then(function (e) {
+      vider(zone);
+      zone.appendChild(el('h3', { text: 'Instagram et Facebook (story du menu)' }));
+      if (e.env === 'test') zone.appendChild(el('div', { class: 'info', text: 'TEST : Facebook reste toujours en simulation ; Instagram publie seulement sur le compte de test, avec la clé « Menu du jour TEST ».' }));
+      zone.appendChild(el('div', { class: 'ligne' }, el('div', null, el('b', { text: 'Clé Meta' }),
+        el('div', { class: 'aide', text: e.cle ? 'Clé enregistrée le ' + e.le.slice(8, 10) + '/' + e.le.slice(5, 7) + ' à ' + heureDe(e.le) + '. Elle n\'est jamais réaffichée.' : 'Aucune clé enregistrée.' }))));
+      var champ = el('input', { type: 'password', autocomplete: 'off', placeholder: 'Coller ici la clé générée chez Meta', spellcheck: 'false' });
+      var bc = el('button', { class: 'act', text: e.cle ? 'Remplacer la clé' : 'Enregistrer la clé', onclick: function () {
+        var v = champ.value.trim(); champ.value = '';
+        if (!v) return;
+        bc.disabled = true;
+        appel('metaCle', { cle: v }).then(function () { v = ''; toast('Clé enregistrée.'); ongInstagram(zone); }, function (x) { v = ''; bc.disabled = false; toast(x.message, 9000); });
+      } });
+      zone.appendChild(el('div', { class: 'ligne', style: 'display:block' }, el('div', { class: 'aide', text: 'La clé est vérifiée chez Meta (bon utilisateur système, autorisations de la liste fermée) avant d\'être enregistrée côté serveur.' }), champ,
+        el('div', { style: 'margin-top:8px' }, bc)));
+      var manque = [];
+      if (!e.attendu) manque.push('meta_utilisateur'); if (!e.ig) manque.push('meta_ig_id'); if (e.env === 'prod' && !e.page) manque.push('meta_page_id'); if (!e.gcs) manque.push('gcs_bucket et gcs_compte_service');
+      if (manque.length) zone.appendChild(el('p', { class: 'aide', text: 'Réglages à remplir (onglet Réglages) : ' + manque.join(', ') + '.' }));
+      zone.appendChild(el('p', { class: 'aide', text: 'Réseaux : ' + (e.rx.length ? e.rx.map(function (x) { return NOMS_RX[x.r] + (x.sim ? ' (simulation)' : ''); }).join(', ') : 'aucun actif') + '. Coupure d\'urgence et simulation : réglages instagram_actif, facebook_actif, story_simulation.' }));
+      if (e.cle) zone.appendChild(el('button', { class: 'btn', text: 'Déconnecter Instagram et Facebook', onclick: function () {
+        confirmer('Déconnecter Instagram et Facebook ?', ['La clé Meta sera effacée du serveur : plus aucune story ne pourra être publiée tant qu\'un patron n\'en colle pas une nouvelle.',
+          'En cas de vol ou de doute, révoquez d\'abord le jeton chez Meta (Paramètres de l\'entreprise › Utilisateurs système › Révoquer les tokens) et retirez-lui la page et l\'Instagram.'], 'Déconnecter')
+          .then(function (ok) { if (ok) appel('metaDeconnecter', { confirme: true }).then(function () { toast('Clé effacée.'); ongInstagram(zone); }).catch(function (x) { toast(x.message, 6000); }); });
+      } }));
+      zone.appendChild(el('h3', { text: 'Dernières stories', style: 'margin-top:18px' }));
+      if (!e.hist.length) zone.appendChild(el('p', { class: 'aide', text: 'Aucune story pour l\'instant.' }));
+      e.hist.forEach(function (h) {
+        zone.appendChild(el('div', { class: 'ligne' }, el('div', null, el('b', { text: maj1(libCourt(h.d)) + ' · v' + h.v + ' · ' + NOMS_RX[h.r] }),
+          el('div', { class: 'aide', text: etatStory({ e: h.e, le: h.le, id: h.id, m: h.m }) + ' · par ' + h.par }))));
+      });
+    }).catch(erreurDans(zone));
   }
 
   /* ---------- Patron : la carte à l'année ---------- */
