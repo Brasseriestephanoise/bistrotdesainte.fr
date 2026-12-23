@@ -520,7 +520,7 @@
     return chargerPolices().then(function () {
       var c = document.createElement('canvas');
       var mise = dessinerStory(c, menu);
-      if (!mise.tient) { var err = new Error('Image de la story impossible : le menu est trop chargé pour une story lisible (noms des plats en 36 px minimum). Retirez un choix ou raccourcissez un nom, puis republiez.'); err.story = true; throw err; }
+      if (!mise.tient) { var err = new Error('Trop de plats ou noms trop longs pour la story : raccourcissez quelques noms (les détails vont dans la description), puis republiez.'); err.story = true; throw err; }
       return canvasVersJpeg(c, 0.92).then(function (jpeg) { return { octets: jpeg, base64: base64(jpeg), largeur: SW, hauteur: SH, z: mise.z, e: mise.e, ouEnLigne: mise.ouEnLigne }; });
     });
   }

@@ -1042,7 +1042,7 @@
       liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Voir l\'image de la story', onclick: function () {
         if (!cvS) { cvS = el('canvas', { style: 'display:block;width:min(100%,360px);height:auto;margin:10px auto 0;border:1px solid #ddd3b8;border-radius:6px' }); liens.parentNode.insertBefore(cvS, liens.nextSibling); }
         var ms = window.BDSMenu.dessinerStory(cvS, menu);
-        if (!ms.tient) toast('Menu trop chargé pour une story lisible : retirez un choix ou raccourcissez un nom.', 7000);
+        if (!ms.tient) toast('Trop de plats ou noms trop longs pour la story : raccourcissez quelques noms (les détails vont dans la description).', 8000);
       } }));
       liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Télécharger l\'image de la story', onclick: function () {
         window.BDSMenu.versStory(menu).then(function (x) { telecharger(new Blob([x.octets], { type: 'image/jpeg' }), 'menu-story-' + MS.d + '.jpg'); }, function (e) { toast(e.message, 8000); });
@@ -1089,7 +1089,7 @@
           toast((res.corrige ? 'Menu corrigé et republié' : 'Menu publié') + (res.mail ? ' ; PDF envoyé pour l\'impression.' : '.'), 6000);
           if (res.avertissement) toast(res.avertissement, 9000);
           if (res.avertStory) toast(res.avertStory, 9000);
-          if (avertImage) toast(avertImage + ' (Le menu, lui, est bien publié.)', 10000);
+          if (avertImage) toast(avertImage + ' Le menu, lui, est bien publié.', 12000);
           if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
         }, function (e) {
           majStatutMenu(statutMenuTexte());

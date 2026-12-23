@@ -53,7 +53,7 @@ try:
         else: r['image'] = b64
         res[nom] = r
     res['erreurs'] = errs
-    ko = [k for k in cas if res[k]['tient'] != attendu[k] or (attendu[k] and (res[k]['problemes'] or res[k]['nomMin'] < 36)) or (not attendu[k] and not res[k].get('image', '').startswith('ERREUR Image de la story impossible'))]
+    ko = [k for k in cas if res[k]['tient'] != attendu[k] or (attendu[k] and (res[k]['problemes'] or res[k]['nomMin'] < 36)) or (not attendu[k] and not res[k].get('image', '').startswith('ERREUR Trop de plats ou noms trop longs pour la story : raccourcissez quelques noms (les détails vont dans la description), puis republiez.'))]
     if errs: ko.append('erreurs JS')
     res['BILAN'] = 'STORY IMAGE : %d cas OK' % len(cas) if not ko else 'ÉCHEC : ' + ', '.join(ko)
     b.close()
