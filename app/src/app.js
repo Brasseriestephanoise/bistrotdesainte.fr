@@ -1037,8 +1037,15 @@
       liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Télécharger le PDF', onclick: function () {
         window.BDSMenu.versPdf(menu).then(function (x) { telecharger(new Blob([x.octets], { type: 'application/pdf' }), 'menu-du-jour-' + MS.d + '.pdf'); });
       } }));
-      liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Image verticale (essai story)', onclick: function () {
-        window.BDSMenu.versStory(menu).then(function (x) { telecharger(new Blob([x.octets], { type: 'image/jpeg' }), 'menu-story-' + MS.d + '.jpg'); });
+      // v2.6.4 (B5 bis) : aperçu de l'image story (maquette « Story B · Crème »), rien n'est publié
+      var cvS = null;
+      liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Voir l\'image de la story', onclick: function () {
+        if (!cvS) { cvS = el('canvas', { style: 'display:block;width:min(100%,360px);height:auto;margin:10px auto 0;border:1px solid #ddd3b8;border-radius:6px' }); liens.parentNode.insertBefore(cvS, liens.nextSibling); }
+        var ms = window.BDSMenu.dessinerStory(cvS, menu);
+        if (!ms.tient) toast('Menu trop chargé pour une story lisible : retirez un choix ou raccourcissez un nom.', 7000);
+      } }));
+      liens.appendChild(el('button', { type: 'button', class: 'puce', text: 'Télécharger l\'image de la story', onclick: function () {
+        window.BDSMenu.versStory(menu).then(function (x) { telecharger(new Blob([x.octets], { type: 'image/jpeg' }), 'menu-story-' + MS.d + '.jpg'); }, function (e) { toast(e.message, 8000); });
       } }));
     });
   }
@@ -1064,12 +1071,12 @@
       confirmer(republication ? 'Republier le menu corrigé ?' : 'Publier le menu ?', lignes, republication ? 'Republier' : 'Publier').then(function (ok) {
         if (!ok) return;
         clearTimeout(MS.minuteur);
-        var d = MS.d, m = copieMenu(MS.m);
+        var d = MS.d, m = copieMenu(MS.m), avertImage = '';
         majStatutMenu('Publication en cours… (fabrication du PDF)');
         window.BDSMenu.versPdf(menu).then(function (pdf) {
           // v2.6 : image de la story (1080 × 1920), fabriquée maintenant et rangée par le serveur avec cette version (B5)
           majStatutMenu('Publication en cours… (image de la story)');
-          return window.BDSMenu.versStory(menu).then(function (st) { return { pdf: pdf, st: st }; }, function () { return { pdf: pdf, st: null }; });
+          return window.BDSMenu.versStory(menu).then(function (st) { return { pdf: pdf, st: st }; }, function (e) { avertImage = e && e.story ? e.message : 'Image de la story impossible à fabriquer sur cet appareil : la story ne pourra pas être publiée pour cette version.'; return { pdf: pdf, st: null }; });
         }).then(function (x) {
           majStatutMenu('Publication en cours… (envoi)');
           // Retire de la file un brouillon en attente : la publication enregistre le même menu.
@@ -1082,6 +1089,7 @@
           toast((res.corrige ? 'Menu corrigé et republié' : 'Menu publié') + (res.mail ? ' ; PDF envoyé pour l\'impression.' : '.'), 6000);
           if (res.avertissement) toast(res.avertissement, 9000);
           if (res.avertStory) toast(res.avertStory, 9000);
+          if (avertImage) toast(avertImage + ' (Le menu, lui, est bien publié.)', 10000);
           if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
         }, function (e) {
           majStatutMenu(statutMenuTexte());

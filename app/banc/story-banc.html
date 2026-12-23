@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Banc image story (B5 bis)</title></head>
+<body><script src="/app/test/menu-gabarit.js"></script>
+<script>
+// Banc de l'image story (v2.6.4, bloc 7 B5 bis) : zones libres, tailles, débordements, menus chargés.
+window.verifierStory = function (menu) {
+  return BDSMenu.miseStory(menu).then(function (m) {
+    var c = document.createElement('canvas'), ctx = c.getContext('2d'), pb = [];
+    var zoneH = [36, 256], zoneB = [1684, 1884];
+    m.ops.forEach(function (o) {
+      var y0, y1, x0, x1;
+      if (o.k === 't') {
+        ctx.font = o.s + ' ' + o.w + ' ' + o.z + 'px PoppinsMenu, Poppins, Arial, sans-serif';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = ((o.ls || 0) * o.z) + 'px';
+        var w = ctx.measureText(o.t).width;
+        x0 = o.a === 'center' ? o.x - w / 2 : o.a === 'right' ? o.x - w : o.x; x1 = x0 + w;
+        y0 = o.y - o.z * 0.6; y1 = o.y + o.z * 0.6;
+        if ((o.z < 36 && /^(Formule|ou|VÉGÉ|ENTRÉES|PLATS|DESSERTS|Carte|bistrot|entrée|2 plats|plat du jour|\d)/.test(o.t) === false)) pb.push('texte de ' + o.z + ' px : ' + o.t);
+      } else { x0 = o.x; x1 = o.x + o.w; y0 = o.y; y1 = o.y + o.h; }
+      if (x0 < 69 || x1 > 1011) pb.push('déborde à ' + Math.round(x0) + '–' + Math.round(x1) + ' : ' + (o.t || o.k));
+      if (y1 > zoneH[0] && y0 < zoneH[1]) pb.push('dans la zone libre du haut : ' + (o.t || o.k));
+      if (y1 > zoneB[0] && y0 < zoneB[1]) pb.push('dans la zone libre du bas : ' + (o.t || o.k));
+    });
+    var noms = m.ops.filter(function (o) { return o.k === 't' && o.w === 700 && o.c === '#105E35' && o.z >= 30 && o.z <= 44 && !/^(ENTRÉES|PLATS|DESSERTS|bistrotdesainte\.fr|Formule du jour)$/.test(o.t); }).map(function (o) { return o.z; });
+    return { tient: m.tient, z: m.z, e: Math.round(m.e * 100) / 100, ouEnLigne: m.ouEnLigne, nomMin: Math.min.apply(null, noms), problemes: pb };
+  });
+};
+window.imageStory = function (menu) { return BDSMenu.versStory(menu).then(function (x) { return x.base64; }, function (e) { return 'ERREUR ' + e.message; }); };
+</script></body></html>
