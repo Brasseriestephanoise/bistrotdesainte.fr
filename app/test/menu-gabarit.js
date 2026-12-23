@@ -310,7 +310,7 @@
 
 
   /* ---------- Image story 1080 × 1920 : maquette « Story B · Crème » (bloc 7, B5 bis, validée le 23/12/2026) ---------- */
-  var SW = 1080, SH = 1920, S_DAM = 36, S_LIBRE_HAUT = 220, S_LIBRE_BAS = 200, S_MARGE = 70, S_NOM_MIN = 36, S_NOM_MAX = 44;
+  var SW = 1080, SH = 1920, S_DAM = 36, S_LIBRE_HAUT = 220, S_LIBRE_BAS = 200, S_MARGE = 70, S_NOM_MIN = 36, S_NOM_MAX = 44, S_NOM_GRAND = 52, S_AIR_MAX = 3;
 
   /** « mercredi 9 décembre » (en toutes lettres, sans l'année, comme la maquette). */
   function jourStory(ymd) {
@@ -332,10 +332,14 @@
    * Mise en page de la story. z = taille des noms (44 → 36), e = espaces (1 = maquette, jusqu'à 0,3),
    * ouEnLigne = « ou » sur la ligne du nom au lieu d'une ligne à part (dernier recours, menus très chargés),
    * maxL = lignes maximum par nom. Les zones libres du haut (220) et du bas (200) ne changent jamais.
-   * Renvoie { ops, tient, lignesMax, bas, limite }.
+   * Menus courts (v2.6.6) : g ≥ 1 agrandit les espaces du bloc des plats (entre les rubriques, sous les titres, autour des « ou »,
+   * et sous le bloc) pour qu'il remplisse la hauteur entre la date et le bandeau ; decal = espace ajouté au-dessus du bloc
+   * quand g est au plafond (le bloc est alors centré).
+   * Renvoie { ops, tient, lignesMax, lignesTot, bas, limite, ressort } ; ressort = hauteur gagnée par unité de g.
    */
-  function composerStory(ctx, menu, z, e, ouEnLigne, maxL) {
+  function composerStory(ctx, menu, z, e, ouEnLigne, maxL, g, decal) {
     var ops = [];
+    g = g || 1; decal = decal || 0;
     function texte(t, x, ym, st, w, zz, c, a, ls) { ops.push({ k: 't', t: t, x: x, y: ym, s: st, w: w, z: zz, c: c, a: a || 'left', ls: ls || 0 }); }
     function mesure(t, st, w, zz, ls) { police(ctx, st, w, zz, ls); return ctx.measureText(t).width; }
     var larg = SW - 2 * S_MARGE, cx = SW / 2;
@@ -374,18 +378,19 @@
     }
 
     // ----- Entrées / Plats / Desserts : noms seulement -----
-    var lignesMax = 0, zP = 20 * z / S_NOM_MAX, wOu = mesure('ou', 'italic', 400, 24) + 14;
+    var lignesMax = 0, lignesTot = 0, ressort = 26 * e, zP = 20 * z / S_NOM_MAX, wOu = mesure('ou', 'italic', 400, 24) + 14;
+    y += decal;
     function rubrique(titre, items) {
       if (!items.length) return;
-      y += 26 * e;
+      y += 26 * e * g; ressort += 36 * e;
       var hT = 36 * (1.15 + 0.35 * e), wT = mesure(titre, 'normal', 700, 36, 0.2), yT = y + hT / 2;
       texte(titre, cx, yT, 'normal', 700, 36, VERT, 'center', 0.2);
       ops.push({ k: 'r', x: cx - wT / 2 - 22 - 90, y: yT - 1.5, w: 90, h: 3, c: VERT });
       ops.push({ k: 'r', x: cx + wT / 2 + 22, y: yT - 1.5, w: 90, h: 3, c: VERT });
-      y += hT + 10 * e;
+      y += hT + 10 * e * g;
       items.forEach(function (it, i) {
         var ou = i > 0;
-        if (ou && !ouEnLigne) { var hO = 24 * (1.1 + 0.4 * e); y += 4 * e; texte('ou', cx, y + hO / 2, 'italic', 400, 24, OR, 'center'); y += hO + 4 * e; }
+        if (ou && !ouEnLigne) { var hO = 24 * (1.1 + 0.4 * e); y += 4 * e * g; texte('ou', cx, y + hO / 2, 'italic', 400, 24, OR, 'center'); y += hO + 4 * e * g; ressort += 8 * e; }
         var wPill = it.v ? mesure('VÉGÉ', 'normal', 700, zP, 0.08) + 28 * z / S_NOM_MAX + 6 : 0, gPill = it.v ? 14 : 0;
         var dispo = larg - (ouEnLigne && ou ? wOu : 0);
         police(ctx, 'normal', 700, z);
@@ -395,7 +400,7 @@
           var tmp = couper(ctx, it.n, dispo - gPill - wPill);
           lignes = tmp.length > lignes.length ? lignes.concat(['']) : tmp;
         }
-        lignesMax = Math.max(lignesMax, lignes.length);
+        lignesMax = Math.max(lignesMax, lignes.length); lignesTot += lignes.length;
         var hL = z * (1.1 + 0.1 * e);
         lignes.forEach(function (l, j) {
           var ym = y + j * hL + hL / 2, wl = l ? mesure(l, 'normal', 700, z) : 0;
@@ -415,7 +420,8 @@
     rubrique('ENTRÉES', menu.e || []);
     rubrique('PLATS', menu.p || []);
     rubrique('DESSERTS', dessertsStory(menu));
-    return { ops: ops, tient: y <= limite && lignesMax <= maxL, lignesMax: lignesMax, bas: y, limite: limite };
+    y += 26 * e * (g - 1);   // sous le bloc des plats : rien à g = 1 (comme la maquette)
+    return { ops: ops, tient: y <= limite + 0.5 && lignesMax <= maxL, lignesMax: lignesMax, lignesTot: lignesTot, bas: y, limite: limite, ressort: ressort };
   }
 
   /**
@@ -425,11 +431,30 @@
    */
   function ajusterStory(ctx, menu) {
     var z, e, r;
-    for (z = S_NOM_MAX; z >= S_NOM_MIN; z--) { r = composerStory(ctx, menu, z, 1, false, 2); if (r.tient) return { ops: r.ops, z: z, e: 1, ouEnLigne: false, tient: true }; }
+    r = composerStory(ctx, menu, S_NOM_MAX, 1, false, 2);
+    if (r.tient) return aererStory(ctx, menu, r);
+    for (z = S_NOM_MAX - 1; z >= S_NOM_MIN; z--) { r = composerStory(ctx, menu, z, 1, false, 2); if (r.tient) return { ops: r.ops, z: z, e: 1, ouEnLigne: false, tient: true }; }
     for (e = 0.95; e >= 0.299; e -= 0.05) { r = composerStory(ctx, menu, S_NOM_MIN, e, false, 2); if (r.tient) return { ops: r.ops, z: S_NOM_MIN, e: e, ouEnLigne: false, tient: true }; }
     for (e = 1; e >= 0.299; e -= 0.05) { r = composerStory(ctx, menu, S_NOM_MIN, e, true, 2); if (r.tient) return { ops: r.ops, z: S_NOM_MIN, e: e, ouEnLigne: true, tient: true }; }
     r = composerStory(ctx, menu, S_NOM_MIN, 0.3, true, 3);
     return { ops: r.ops, z: S_NOM_MIN, e: 0.3, ouEnLigne: true, tient: r.tient, depassement: Math.max(0, Math.round(r.bas - r.limite)) };
+  }
+
+  /**
+   * Menus courts (v2.6.6, demande de Benjamin du 23/12) : noms agrandis jusqu'à 52 px s'il y a la place (sans couper un nom
+   * de plus), puis espaces du bloc des plats agrandis pour remplir la hauteur jusqu'au bandeau (au plus 3 fois ceux de la maquette ;
+   * au-delà, le bloc est centré). Les zones libres et le haut de l'image ne bougent pas.
+   */
+  function aererStory(ctx, menu, r44) {
+    var z = S_NOM_MAX, r = r44;
+    for (var zz = S_NOM_GRAND; zz > S_NOM_MAX; zz--) {
+      var t = composerStory(ctx, menu, zz, 1, false, 2);
+      if (t.tient && t.lignesTot === r44.lignesTot) { z = zz; r = t; break; }
+    }
+    var reste = Math.max(0, r.limite - r.bas), g = Math.min(S_AIR_MAX, 1 + reste / r.ressort);
+    var decal = Math.max(0, reste - (g - 1) * r.ressort) / 2;
+    var f = composerStory(ctx, menu, z, 1, false, 2, g, decal);
+    return { ops: f.ops, z: z, e: 1, g: Math.round(g * 100) / 100, ouEnLigne: false, tient: f.tient, vide: Math.round(f.limite - f.bas + 26 * (g - 1)) };
   }
 
   function damierStory(ctx, y) {

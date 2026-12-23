@@ -21,8 +21,8 @@ window.verifierStory = function (menu) {
       if (y1 > zoneH[0] && y0 < zoneH[1]) pb.push('dans la zone libre du haut : ' + (o.t || o.k));
       if (y1 > zoneB[0] && y0 < zoneB[1]) pb.push('dans la zone libre du bas : ' + (o.t || o.k));
     });
-    var noms = m.ops.filter(function (o) { return o.k === 't' && o.w === 700 && o.c === '#105E35' && o.z >= 30 && o.z <= 44 && !/^(ENTRÉES|PLATS|DESSERTS|bistrotdesainte\.fr|Formule du jour)$/.test(o.t); }).map(function (o) { return o.z; });
-    return { tient: m.tient, z: m.z, e: Math.round(m.e * 100) / 100, ouEnLigne: m.ouEnLigne, nomMin: Math.min.apply(null, noms), problemes: pb };
+    var noms = m.ops.filter(function (o) { return o.k === 't' && o.w === 700 && o.c === '#105E35' && o.z >= 30 && o.z <= 60 && !/^(ENTRÉES|PLATS|DESSERTS|bistrotdesainte\.fr|Formule du jour)$/.test(o.t); }).map(function (o) { return o.z; });
+    return { tient: m.tient, z: m.z, e: Math.round(m.e * 100) / 100, g: m.g || 1, vide: m.vide, ouEnLigne: m.ouEnLigne, nomMin: Math.min.apply(null, noms), nomMax: Math.max.apply(null, noms), problemes: pb };
   });
 };
 window.imageStory = function (menu) { return BDSMenu.versStory(menu).then(function (x) { return x.base64; }, function (e) { return 'ERREUR ' + e.message; }); };

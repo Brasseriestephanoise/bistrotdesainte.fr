@@ -33,11 +33,21 @@ cas = {
    'e': [it('Velouté de potimarron', True), it(LONG[2][:70]), it('Terrine de campagne'), it('Œuf mimosa')],
    'p': [it('Risotto aux champignons', True), it("Canard à l'orange"), it('Dos de lieu, beurre blanc'), it('Pièce du boucher')],
    's': [it('Moelleux au chocolat'), it('Tarte aux pommes'), it('Riz au lait')]},
+ '3/3/3 noms courts, sans fromages': {'date': '2026-12-29', 'prix': P, 'fro': {'nb': 0},
+   'e': [it('Œuf mimosa'), it('Velouté', True), it('Rillettes')],
+   'p': [it('Bœuf bourguignon'), it('Risotto', True), it('Dos de lieu')],
+   's': [it('Tarte Tatin'), it('Riz au lait'), it('Mousse au chocolat')]},
+ '2/2/2 (menu de démonstration)': {'date': '2026-12-30', 'prix': P, 'fro': FRO,
+   'e': [it('Velouté de potimarron', True), it('Œuf mimosa')],
+   'p': [it('Bœuf bourguignon'), it('Risotto aux champignons', True)],
+   's': [it('Tarte Tatin')]},
  'peu de choix, sans prix ni fromages': {'date': '2026-12-28', 'prix': {}, 'fro': {'nb': 0},
    'e': [], 'p': [it('Plat unique du jour')], 's': [it('Dessert du jour')]},
 }
 # Attendu : la story tient (noms ≥ 36 px, zones libres vides, rien ne déborde), sauf le cas extrême (15 noms de 70 caractères) : image refusée proprement
 attendu = {k: k != 'maximum 5/5/5 noms longs' for k in cas}
+# Menus courts (v2.6.6) : le bloc des plats remplit la hauteur (vide au-dessus du bandeau ≤ 80 px, sauf plafond des espaces) ; noms ≤ 52 px
+courts = ['3/3/3 noms courts, sans fromages', '2/2/2 (menu de démonstration)', 'maquette 3/3/3']
 res = {}
 try:
   with sync_playwright() as p:
@@ -54,6 +64,8 @@ try:
         res[nom] = r
     res['erreurs'] = errs
     ko = [k for k in cas if res[k]['tient'] != attendu[k] or (attendu[k] and (res[k]['problemes'] or res[k]['nomMin'] < 36)) or (not attendu[k] and not res[k].get('image', '').startswith('ERREUR Trop de plats ou noms trop longs pour la story : raccourcissez quelques noms (les détails vont dans la description), puis republiez.'))]
+    ko += [k + ' (vide %s px)' % res[k].get('vide') for k in courts if res[k].get('vide') is None or (res[k]['vide'] > 80 and res[k]['g'] < 3) or res[k]['nomMax'] > 52]
+    ko += [k + ' (chargé modifié)' for k in ['maximum 5/5/5 dont 5 noms longs', 'maximum 5/5/5 noms moyens'] if res[k]['z'] != 36 or res[k].get('g', 1) != 1]
     if errs: ko.append('erreurs JS')
     res['BILAN'] = 'STORY IMAGE : %d cas OK' % len(cas) if not ko else 'ÉCHEC : ' + ', '.join(ko)
     b.close()
