@@ -43,7 +43,7 @@ function reseau(u, o) {
   const f = scenario[m + ' ' + chemin.replace(/\d{10,}/g, (x) => (x === PAGE ? 'PAGE' : x.startsWith('1784') ? 'IG' : 'ID'))];
   if (f) return typeof f === 'function' ? f(u, o) : f;
   if (chemin === '/me') return { corps: { id: scenario.moi || USER_TEST } };
-  if (chemin === '/me/permissions') return { corps: { data: (scenario.perms || ['instagram_basic', 'instagram_content_publish']).map(p => ({ permission: p, status: 'granted' })) } };
+  if (chemin === '/me/permissions') return { corps: { data: (scenario.perms || ['public_profile', 'instagram_basic', 'instagram_content_publish']).map(p => ({ permission: p, status: 'granted' })) } };
   if (chemin === '/me/accounts') return { corps: { data: scenario.pages || [] } };
   return { code: 400, corps: { error: { code: 100, message: 'banc : appel non prévu ' + chemin + q } } };
 }
@@ -169,8 +169,13 @@ regl('meta_utilisateur', USER_PROD);
 scenario = { moi: USER_PROD, perms: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_manage_posts'] };
 ok(/liste fermée de TEST/.test(call('metaCle', { cle: CLE_PROD }, null, S).m) && !B.userProps.META_CLE, 'constat 1 : clé PROD refusée en TEST même avec les numéros PROD réglés par erreur (sans pages_show_list)');
 regl('meta_utilisateur', USER_TEST);
+// v2.6.3 : public_profile acceptée (ajoutée d'office par Meta) ; rien d'autre n'entre dans la liste
+scenario = { moi: USER_TEST, perms: ['public_profile', 'email', 'instagram_basic', 'instagram_content_publish'] };
+ok(/liste fermée de TEST \(email\)/.test(call('metaCle', { cle: CLE_TEST }, null, S).m) && !B.userProps.META_CLE, 'v2.6.3 : email reste hors de la liste de TEST');
+ok(/numéro renvoyé par Meta pour cette clé/.test((() => { regl('meta_utilisateur', '61500000000000'); scenario = { moi: USER_TEST }; const m = call('metaCle', { cle: CLE_TEST }, null, S).m; regl('meta_utilisateur', USER_TEST); return m; })()) && !B.userProps.META_CLE, 'v2.6.3 : refus /me ≠ meta_utilisateur explique quel numéro mettre');
 scenario = { moi: USER_TEST };
 r = call('metaCle', { cle: CLE_TEST }, null, S);
+ok(r.ok, 'v2.6.3 : clé TEST avec public_profile (ajoutée d\'office par Meta) acceptée en TEST');
 ok(r.ok && r.r.cle && B.userProps.META_CLE === CLE_TEST && !Object.values(B.props).includes(CLE_TEST), 'B3 : clé rangée dans les propriétés utilisateur seulement');
 ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(r.r.le) && !JSON.stringify(r).includes(CLE_TEST), 'B3 : jamais réaffichée, seulement la date');
 const appelMe = stats.appels.filter(a => a.u.includes('/me')).pop();
@@ -399,9 +404,9 @@ scenario = {};
 
 // Nuit en PROD : business_management tolérée (signalée, pas d'alerte)
 P.oublierAlertes(); const nbAP2 = P.alertes().length;
-scenario = { moi: USER_PROD, perms: ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'business_management'], pages: [{ id: PAGE, instagram_business_account: { id: IG_PROD } }] };
+scenario = { moi: USER_PROD, perms: ['public_profile', 'instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'business_management'], pages: [{ id: PAGE, instagram_business_account: { id: IG_PROD } }] };
 P.B.ctx.controlesStoryNuit_();
-ok(P.alertes().length === nbAP2 && /tolérées : business_management/.test(P.journal('meta_controle').pop()[4]), 'C1 : en PROD, business_management tolérée (signalée au journal, pas d\'alerte)');
+ok(P.alertes().length === nbAP2 && !/ANOMALIE/.test(P.journal('meta_controle').slice(-1)[0][4]) && /tolérées : business_management/.test(P.journal('meta_controle').pop()[4]), 'C1 : en PROD, business_management tolérée (signalée au journal, pas d\'alerte)');
 scenario = {};
 
 // v2.6.1, constat 6 : jeton du script enregistré comme secret ; traces de la nuit masquées

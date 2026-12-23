@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.6.2';
+const VERSION = 'v2.6.3';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -106,7 +106,7 @@ const REGLAGES = {
   story_fin: ['15:00', 'heure', 'Story : publication possible jusqu\'à'],
   story_max_jour: ['3', 'entier', 'Story : nombre maximum par jour et par réseau'],
   story_ecart_min: ['10', 'entier', 'Story : minutes minimum entre deux stories sur un même réseau'],
-  meta_utilisateur: ['', 'texte', 'Story : numéro de l\'utilisateur système Meta attendu pour cet environnement (une clé d\'un autre utilisateur est refusée)'],
+  meta_utilisateur: ['', 'texte', 'Story : numéro de l\'utilisateur système Meta attendu pour cet environnement, tel que /me le renvoie avec sa clé (numéro propre à l\'application, relevé avec le débogueur de jetons de Meta ; ce n\'est PAS celui affiché dans les paramètres de l\'entreprise). Une clé d\'un autre utilisateur est refusée.'],
   meta_ig_id: ['', 'texte', 'Story : numéro du compte Instagram (en TEST : le compte de test)'],
   meta_page_id: ['', 'texte', 'Story : numéro de la page Facebook (PROD seulement ; ignoré en TEST)'],
   gcs_bucket: ['', 'texte', 'Story : nom du bucket Google Cloud des images (vide = pas de dépôt)'],
@@ -1216,10 +1216,11 @@ const GRAPH_ = 'https://graph.facebook.com/v26.0';
  * TEST : Instagram seulement. Toute autorisation pages_* ou « tolérée » fait refuser la clé (et alerte la nuit) :
  * la clé PROD, qui a forcément pages_manage_posts, ne peut donc jamais entrer dans TEST, quels que soient les réglages.
  * PROD : tolérées = seulement si Meta refuse sans (B2) ; signalées au journal, pas d'alerte.
+ * public_profile (TEST et PROD, décision de Benjamin du 23/12) : Meta l'ajoute d'office à toute clé d'utilisateur système et on ne peut pas la retirer.
  */
 const META_LISTES_ = {
-  test: { autorisees: ['instagram_basic', 'instagram_content_publish'], tolerees: [] },
-  prod: { autorisees: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_show_list', 'pages_manage_posts'], tolerees: ['business_management', 'ads_read'] }
+  test: { autorisees: ['public_profile', 'instagram_basic', 'instagram_content_publish'], tolerees: [] },
+  prod: { autorisees: ['public_profile', 'instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'pages_show_list', 'pages_manage_posts'], tolerees: ['business_management', 'ads_read'] }
 };
 const STORY_NOMS_ = { ig: 'Instagram', fb: 'Facebook' };
 const STORY_DUREE_LIEN_ = 600;          // lien signé : 10 minutes
@@ -1789,7 +1790,7 @@ function actMetaCle_(p, ctx) {
   catch (e) { journal_(ctx.qui, 'meta_cle_refusee', '', 'Meta ne reconnaît pas la clé'); throw err_('Meta ne reconnaît pas cette clé : rien n\'est enregistré.'); }
   if (String(moi.id) !== attendu) {
     journal_(ctx.qui, 'meta_cle_refusee', '', 'clé d\'un autre utilisateur que celui attendu pour ' + envStory_());
-    throw err_('Cette clé n\'est pas celle de l\'utilisateur système attendu pour ' + envStory_().toUpperCase() + ' : rien n\'est enregistré.');
+    throw err_('Cette clé n\'est pas celle de l\'utilisateur système attendu pour ' + envStory_().toUpperCase() + ' : rien n\'est enregistré. (Le réglage meta_utilisateur doit contenir le numéro renvoyé par Meta pour cette clé, visible dans le débogueur de jetons de Meta, et non celui des paramètres de l\'entreprise.)');
   }
   const c = controleMeta_(cle, g);
   if (c.hors.length || c.perimetre) {
