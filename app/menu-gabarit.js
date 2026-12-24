@@ -3,8 +3,10 @@
  * colonne gauche : Entrées, Plats, Desserts (+ fromages du jour, faisselle, ligne d'incitation) ;
  * colonne droite : bloc vert « NOS FORMULES », « La carte », puis l'encadré doré « Suggestions boissons du bistrot » (v2.5) ;
  * pied « CUISINE ET BIÈRE DU COIN · FAIT MAISON ».
- * Dessin sur un canvas (aucune bibliothèque externe), ajustement pour tenir sur une page, PDF d'une page et image verticale 1080 × 1920.
- * Unités : 794 × 1123 (A4 en px CSS) ; tout est calculé dans ces unités puis mis à l'échelle. */
+ * Dessin sur un canvas (aucune bibliothèque externe), ajustement pour tenir sur une page, PDF d'une page.
+ * Unités : 794 × 1123 (A4 en px CSS) ; tout est calculé dans ces unités puis mis à l'échelle.
+ * Image story 1080 × 1920 (v2.6.4, bloc 7 B5 bis) : mise en page propre « Story B · Crème » (noms des plats seulement,
+ * formules en gros, zones libres pour l'interface d'Instagram), voir composerStory. */
 (function (racine) {
   'use strict';
   var L = 794, H = 1123;
@@ -306,6 +308,188 @@
     return mise;
   }
 
+
+  /* ---------- Image story 1080 × 1920 : maquette « Story B · Crème » (bloc 7, B5 bis, validée le 23/12/2026) ---------- */
+  var SW = 1080, SH = 1920, S_DAM = 36, S_LIBRE_HAUT = 220, S_LIBRE_BAS = 200, S_MARGE = 70, S_NOM_MIN = 36, S_NOM_MAX = 44, S_NOM_GRAND = 52, S_AIR_MAX = 3;
+
+  /** « mercredi 9 décembre » (en toutes lettres, sans l'année, comme la maquette). */
+  function jourStory(ymd) {
+    var p = ymd.split('-').map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2])).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  }
+  function minusculeInitiale(t) { t = String(t || ''); return t.charAt(0).toLowerCase() + t.slice(1); }
+
+  /** Desserts de la story : desserts du jour, puis une seule ligne « Fromages du jour ou faisselle » (selon les réglages). */
+  function dessertsStory(menu) {
+    var fro = menu.fro || {}, l = (menu.s || []).map(function (x) { return { n: x.n, v: x.v }; });
+    var fr = fro.nb > 0 ? (fro.nb > 1 ? 'Fromages du jour' : 'Fromage du jour') : '';
+    var fa = fro.fa && fro.fa.n ? String(fro.fa.n) : '';
+    if (fr || fa) l.push({ n: fr && fa ? fr + ' ou ' + minusculeInitiale(fa) : (fr || fa) });
+    return l;
+  }
+
+  /**
+   * Mise en page de la story. z = taille des noms (44 → 36), e = espaces (1 = maquette, jusqu'à 0,3),
+   * ouEnLigne = « ou » sur la ligne du nom au lieu d'une ligne à part (dernier recours, menus très chargés),
+   * maxL = lignes maximum par nom. Les zones libres du haut (220) et du bas (200) ne changent jamais.
+   * Menus courts (v2.6.6) : g ≥ 1 agrandit les espaces du bloc des plats (entre les rubriques, sous les titres, autour des « ou »,
+   * et sous le bloc) pour qu'il remplisse la hauteur entre la date et le bandeau ; decal = espace ajouté au-dessus du bloc
+   * quand g est au plafond (le bloc est alors centré).
+   * Renvoie { ops, tient, lignesMax, lignesTot, bas, limite, ressort } ; ressort = hauteur gagnée par unité de g.
+   */
+  function composerStory(ctx, menu, z, e, ouEnLigne, maxL, g, decal) {
+    var ops = [];
+    g = g || 1; decal = decal || 0;
+    function texte(t, x, ym, st, w, zz, c, a, ls) { ops.push({ k: 't', t: t, x: x, y: ym, s: st, w: w, z: zz, c: c, a: a || 'left', ls: ls || 0 }); }
+    function mesure(t, st, w, zz, ls) { police(ctx, st, w, zz, ls); return ctx.measureText(t).width; }
+    var larg = SW - 2 * S_MARGE, cx = SW / 2;
+
+    // ----- Haut : damier, zone libre, logo, « Formule du jour », date -----
+    var y = S_DAM + S_LIBRE_HAUT;
+    var ratio = logo && logo.naturalWidth && logo.naturalHeight ? logo.naturalWidth / logo.naturalHeight : 10.5;
+    var wLogo = Math.min(600, 40 * ratio);
+    ops.push({ k: 'img', x: cx - wLogo / 2, y: y, w: wLogo, h: 40 });
+    y += 40 + 18 * e;
+    texte('Formule du jour', cx, y + 96 * 1.05 / 2, 'normal', 700, 96, VERT, 'center');
+    y += 96 * 1.05;
+    if (menu.date) { var hD = 36 * (1.2 + 0.3 * e); texte(jourStory(menu.date), cx, y + hD / 2, 'normal', 500, 36, OR, 'center'); y += hD; }
+
+    // ----- Bas (calculé depuis le bas) : zone libre, « Carte complète sur bistrotdesainte.fr », bandeau des formules -----
+    var yBas = SH - S_DAM - S_LIBRE_BAS;
+    var hC = 30 * (1.2 + 0.3 * e), yC = yBas - hC / 2;
+    var w1 = mesure('Carte complète sur ', 'normal', 400, 30), w2 = mesure('bistrotdesainte.fr', 'normal', 700, 30), x0 = cx - (w1 + w2) / 2;
+    texte('Carte complète sur ', x0, yC, 'normal', 400, 30, VERT);
+    texte('bistrotdesainte.fr', x0 + w1, yC, 'normal', 700, 30, VERT);
+    var limite = yBas - hC;
+    var P = menu.prix || {}, fo = [];
+    if (P.complete) fo.push([euros(P.complete), 'entrée · plat · dessert']);
+    if (P.deux) fo.push([euros(P.deux), '2 plats']);
+    if (P.plat) fo.push([euros(P.plat), 'plat du jour']);
+    if (fo.length) {
+      var pad = 22 * (0.6 + 0.4 * e), hB = pad + 60 + 22 * 1.5 + pad, yB = limite - 22 * e - hB, lc = larg / fo.length;
+      ops.push({ k: 'r', x: S_MARGE, y: yB, w: larg, h: hB, c: VERT, rad: 18 });
+      fo.forEach(function (f, i) {
+        var xc = S_MARGE + lc * i + lc / 2;
+        if (i) ops.push({ k: 'r', x: S_MARGE + lc * i - 1, y: yB + pad, w: 2, h: 60 + 33, c: CREME });
+        texte(f[0], xc, yB + pad + 30, 'normal', 700, 60, CREME, 'center');
+        texte(f[1], xc, yB + pad + 60 + 16.5, 'normal', 400, 22, CREME, 'center');
+      });
+      limite = yB;
+    }
+
+    // ----- Entrées / Plats / Desserts : noms seulement -----
+    var lignesMax = 0, lignesTot = 0, ressort = 26 * e, zP = 20 * z / S_NOM_MAX, wOu = mesure('ou', 'italic', 400, 24) + 14;
+    y += decal;
+    function rubrique(titre, items) {
+      if (!items.length) return;
+      y += 26 * e * g; ressort += 36 * e;
+      var hT = 36 * (1.15 + 0.35 * e), wT = mesure(titre, 'normal', 700, 36, 0.2), yT = y + hT / 2;
+      texte(titre, cx, yT, 'normal', 700, 36, VERT, 'center', 0.2);
+      ops.push({ k: 'r', x: cx - wT / 2 - 22 - 90, y: yT - 1.5, w: 90, h: 3, c: VERT });
+      ops.push({ k: 'r', x: cx + wT / 2 + 22, y: yT - 1.5, w: 90, h: 3, c: VERT });
+      y += hT + 10 * e * g;
+      items.forEach(function (it, i) {
+        var ou = i > 0;
+        if (ou && !ouEnLigne) { var hO = 24 * (1.1 + 0.4 * e); y += 4 * e * g; texte('ou', cx, y + hO / 2, 'italic', 400, 24, OR, 'center'); y += hO + 4 * e * g; ressort += 8 * e; }
+        var wPill = it.v ? mesure('VÉGÉ', 'normal', 700, zP, 0.08) + 28 * z / S_NOM_MAX + 6 : 0, gPill = it.v ? 14 : 0;
+        var dispo = larg - (ouEnLigne && ou ? wOu : 0);
+        police(ctx, 'normal', 700, z);
+        // La dernière ligne doit aussi loger la pastille VÉGÉ
+        var lignes = couper(ctx, it.n, dispo);
+        if (it.v && ctx.measureText(lignes[lignes.length - 1]).width + gPill + wPill > dispo) {
+          var tmp = couper(ctx, it.n, dispo - gPill - wPill);
+          lignes = tmp.length > lignes.length ? lignes.concat(['']) : tmp;
+        }
+        lignesMax = Math.max(lignesMax, lignes.length); lignesTot += lignes.length;
+        var hL = z * (1.1 + 0.1 * e);
+        lignes.forEach(function (l, j) {
+          var ym = y + j * hL + hL / 2, wl = l ? mesure(l, 'normal', 700, z) : 0;
+          var avecPill = it.v && j === lignes.length - 1, avecOu = ouEnLigne && ou && j === 0;
+          var tot = (avecOu ? wOu : 0) + wl + (avecPill ? (wl ? gPill : 0) + wPill : 0), xg = cx - tot / 2;
+          if (avecOu) { texte('ou', xg, ym, 'italic', 400, 24, OR); xg += wOu; }
+          if (l) { texte(l, xg, ym, 'normal', 700, z, VERT); xg += wl + (avecPill ? gPill : 0); }
+          if (avecPill) {
+            var hPill = zP * 1.5 + 4 + 6;
+            ops.push({ k: 'pill', x: xg, y: ym - hPill / 2 - 8 * z / S_NOM_MAX, w: wPill, h: hPill, c: VERT, lw: 3 });
+            texte('VÉGÉ', xg + wPill / 2, ym - 8 * z / S_NOM_MAX, 'normal', 700, zP, VERT, 'center', 0.08);
+          }
+        });
+        y += lignes.length * hL;
+      });
+    }
+    rubrique('ENTRÉES', menu.e || []);
+    rubrique('PLATS', menu.p || []);
+    rubrique('DESSERTS', dessertsStory(menu));
+    y += 26 * e * (g - 1);   // sous le bloc des plats : rien à g = 1 (comme la maquette)
+    return { ops: ops, tient: y <= limite + 0.5 && lignesMax <= maxL, lignesMax: lignesMax, lignesTot: lignesTot, bas: y, limite: limite, ressort: ressort };
+  }
+
+  /**
+   * Ajustement (B5 bis, point 7) : un nom sur 2 lignes au plus, puis noms de 44 à 36 px ; puis espaces réduits
+   * (jamais les zones libres) ; puis, dernier recours pour les menus très chargés, « ou » sur la ligne du nom, puis 3 lignes par nom.
+   * Renvoie { ops, z, e, ouEnLigne, tient }.
+   */
+  function ajusterStory(ctx, menu) {
+    var z, e, r;
+    r = composerStory(ctx, menu, S_NOM_MAX, 1, false, 2);
+    if (r.tient) return aererStory(ctx, menu, r);
+    for (z = S_NOM_MAX - 1; z >= S_NOM_MIN; z--) { r = composerStory(ctx, menu, z, 1, false, 2); if (r.tient) return { ops: r.ops, z: z, e: 1, ouEnLigne: false, tient: true }; }
+    for (e = 0.95; e >= 0.299; e -= 0.05) { r = composerStory(ctx, menu, S_NOM_MIN, e, false, 2); if (r.tient) return { ops: r.ops, z: S_NOM_MIN, e: e, ouEnLigne: false, tient: true }; }
+    for (e = 1; e >= 0.299; e -= 0.05) { r = composerStory(ctx, menu, S_NOM_MIN, e, true, 2); if (r.tient) return { ops: r.ops, z: S_NOM_MIN, e: e, ouEnLigne: true, tient: true }; }
+    r = composerStory(ctx, menu, S_NOM_MIN, 0.3, true, 3);
+    return { ops: r.ops, z: S_NOM_MIN, e: 0.3, ouEnLigne: true, tient: r.tient, depassement: Math.max(0, Math.round(r.bas - r.limite)) };
+  }
+
+  /**
+   * Menus courts (v2.6.6, demande de Benjamin du 23/12) : noms agrandis jusqu'à 52 px s'il y a la place (sans couper un nom
+   * de plus), puis espaces du bloc des plats agrandis pour remplir la hauteur jusqu'au bandeau (au plus 3 fois ceux de la maquette ;
+   * au-delà, le bloc est centré). Les zones libres et le haut de l'image ne bougent pas.
+   */
+  function aererStory(ctx, menu, r44) {
+    var z = S_NOM_MAX, r = r44;
+    for (var zz = S_NOM_GRAND; zz > S_NOM_MAX; zz--) {
+      var t = composerStory(ctx, menu, zz, 1, false, 2);
+      if (t.tient && t.lignesTot === r44.lignesTot) { z = zz; r = t; break; }
+    }
+    var reste = Math.max(0, r.limite - r.bas), g = Math.min(S_AIR_MAX, 1 + reste / r.ressort);
+    var decal = Math.max(0, reste - (g - 1) * r.ressort) / 2;
+    var f = composerStory(ctx, menu, z, 1, false, 2, g, decal);
+    return { ops: f.ops, z: z, e: 1, g: Math.round(g * 100) / 100, ouEnLigne: false, tient: f.tient, vide: Math.round(f.limite - f.bas + 26 * (g - 1)) };
+  }
+
+  function damierStory(ctx, y) {
+    var c = S_DAM / 2, n = Math.ceil(SW / c);
+    ctx.fillStyle = VERT;
+    for (var r = 0; r < 2; r++) for (var i = 0; i < n; i++) if ((i + r) % 2 === 1) ctx.fillRect(i * c, y + r * c, c, c);
+  }
+
+  /** Dessine la story sur un canvas 1080 × 1920. Renvoie la mise en page retenue. */
+  function dessinerStory(canvas, menu) {
+    canvas.width = SW; canvas.height = SH;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = CREME; ctx.fillRect(0, 0, SW, SH);
+    var mise = ajusterStory(ctx, menu);
+    damierStory(ctx, 0); damierStory(ctx, SH - S_DAM);
+    ctx.textBaseline = 'middle';
+    mise.ops.forEach(function (o) {
+      if (o.k === 'r') {
+        ctx.fillStyle = o.c;
+        if (o.rad) { rectArrondi(ctx, o.x, o.y, o.w, o.h, o.rad); ctx.fill(); } else ctx.fillRect(o.x, o.y, o.w, o.h);
+      } else if (o.k === 'pill') {
+        ctx.strokeStyle = o.c; ctx.lineWidth = o.lw || 3;
+        rectArrondi(ctx, o.x + 1.5, o.y + 1.5, o.w - 3, o.h - 3, Math.min(20, (o.h - 3) / 2)); ctx.stroke();
+      } else if (o.k === 'img') {
+        if (logo) ctx.drawImage(logo, o.x, o.y, o.w, o.h);
+      } else {
+        police(ctx, o.s, o.w, o.z, o.ls);
+        ctx.fillStyle = o.c; ctx.textAlign = o.a;
+        ctx.fillText(o.t, o.x, o.y);
+      }
+    });
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    return mise;
+  }
+
   /* ---------- PDF d'une page, avec l'image JPEG du menu (aucune bibliothèque) ---------- */
   function pdfDepuisJpeg(jpeg, wPx, hPx) {
     var enc = new TextEncoder();
@@ -356,12 +540,21 @@
     });
   }
 
-  /** Image verticale 1080 × 1920 (pour la future story Instagram ; pas de publication ici). */
+  /** Image de la story 1080 × 1920 (maquette « Story B · Crème », B5 bis). Refusée si le menu ne tient vraiment pas (message clair). */
   function versStory(menu) {
     return chargerPolices().then(function () {
       var c = document.createElement('canvas');
-      dessiner(c, menu, 1080, 1920);
-      return canvasVersJpeg(c, 0.92).then(function (jpeg) { return { octets: jpeg, base64: base64(jpeg), largeur: 1080, hauteur: 1920 }; });
+      var mise = dessinerStory(c, menu);
+      if (!mise.tient) { var err = new Error('Trop de plats ou noms trop longs pour la story : raccourcissez quelques noms (les détails vont dans la description), puis republiez.'); err.story = true; throw err; }
+      return canvasVersJpeg(c, 0.92).then(function (jpeg) { return { octets: jpeg, base64: base64(jpeg), largeur: SW, hauteur: SH, z: mise.z, e: mise.e, ouEnLigne: mise.ouEnLigne }; });
+    });
+  }
+
+  /** Mise en page de la story sans fabriquer l'image (banc d'essai, aperçu). */
+  function miseStory(menu) {
+    return chargerPolices().then(function () {
+      var c = document.createElement('canvas'); c.width = 10; c.height = 10;
+      return ajusterStory(c.getContext('2d'), menu);
     });
   }
 
@@ -373,5 +566,5 @@
     });
   }
 
-  racine.BDSMenu = { chargerPolices: chargerPolices, dessiner: dessiner, versPdf: versPdf, versStory: versStory, tient: tient, euros: euros, jourLong: jourLong, titreFromages: titreFromages };
+  racine.BDSMenu = { chargerPolices: chargerPolices, dessiner: dessiner, dessinerStory: dessinerStory, miseStory: miseStory, versPdf: versPdf, versStory: versStory, tient: tient, euros: euros, jourLong: jourLong, titreFromages: titreFromages };
 })(window);
