@@ -107,3 +107,26 @@ footer { text-align: center; color: var(--gris); font-size: 12px; padding: 4px 0
 .mm-l { font-size: 14.5px; line-height: 1.45; }
 .mm-l > b { margin-right: 6px; }
 .vege { display: inline-block; margin-left: 5px; padding: 0 6px; border: 1.5px solid #105E35; border-radius: 10px; color: #105E35; font-size: 10px; font-weight: 700; letter-spacing: .06em; vertical-align: 1px; }
+/* v2.6.8 : version de l'appli, bandeau « Nouvelle version », fenêtre d'attente avec jauge, avertissement de date */
+.version { font-size: 11px; opacity: .7; margin-left: -4px; }
+.bandeau.maj { background: #dcefe2; color: #0b3f24; font-weight: 600; }
+.bandeau.maj button { background: var(--vert); }
+.voile.attente { z-index: 40; align-items: center; background: rgba(20, 25, 20, .62); }
+.attente .boite { max-width: 520px; text-align: center; padding: 26px 22px; }
+.attente h2 { font-size: 23px; margin-bottom: 4px; }
+.j-sous { font-weight: 700; color: var(--rouge); font-size: 17px; }
+.jauge { height: 24px; border-radius: 12px; background: #e8e0c8; overflow: hidden; margin: 18px 0 8px; }
+.jauge > div { height: 100%; width: 0; background: var(--ok); border-radius: 12px; transition: width .35s linear; }
+.jauge.orange > div { background: var(--orange); }
+.jauge.rouge > div { background: var(--rouge); }
+.j-pct { font-size: 30px; font-weight: 800; color: var(--vert); }
+.jauge.orange ~ .j-pct { color: var(--orange); }
+.jauge.rouge ~ .j-pct { color: var(--rouge); }
+.j-etape { color: #4a4030; min-height: 1.4em; margin-top: 2px; }
+.jauge.orange ~ .j-etape { color: #8a4a00; font-weight: 700; }
+.j-corps { text-align: left; margin-top: 10px; }
+.j-corps p { margin: 8px 0; }
+.j-corps .suite { background: #dcefe2; color: #0b3f24; border-radius: 10px; padding: 10px 12px; font-weight: 700; }
+.j-corps .err { color: var(--rouge); font-weight: 600; }
+.avert-date { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: #e3ecf8; color: #1f3f6e; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; font-weight: 600; }
+.avert-date.passe { background: #fde2e0; color: var(--rouge); }

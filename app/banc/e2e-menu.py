@@ -33,7 +33,9 @@ with sync_playwright() as p:
         # Republier
         t0 = time.time(); pg.click('button:text-is("Republier")'); pg.wait_for_selector('.modale >> text=Aucun mail n\'est envoyé aux clients')
         conf = pg.inner_text('.modale'); pg.click('.modale .btn.principal')
-        pg.wait_for_selector('#menu-statut:has-text("Publié")', timeout=20000); res[nom+' republication (s)'] = round(time.time()-t0, 2)
+        pg.wait_for_selector('.voile.attente .btn:text-is("OK")', timeout=30000); res[nom+' republication (s)'] = round(time.time()-t0, 2)
+        res[nom+' fenêtre fin'] = pg.inner_text('.voile.attente .boite'); pg.click('.voile.attente .btn:text-is("OK")')
+        pg.wait_for_selector('#menu-statut:has-text("Publié")', timeout=20000)
         res[nom+' confirmation sans adresse'] = '@' not in conf
         # Historique
         pg.click('text=← Réservations'); pg.wait_for_selector('.menu-midi'); pg.wait_for_timeout(2500); pg.reload(); pg.wait_for_selector('.menu-midi'); pg.wait_for_timeout(1500)

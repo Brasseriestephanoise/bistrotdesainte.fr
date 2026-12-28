@@ -13,7 +13,7 @@
  * - Chaque action est vérifiée côté serveur : public, équipe (appareil autorisé ou patron), patron (session).
  */
 
-const VERSION = 'v2.6.3';
+const VERSION = 'v2.6.8';
 const TZ = 'Europe/Paris';
 
 const T = {
@@ -186,6 +186,7 @@ function ACTIONS_() {
     menuLire: ['equipe', actMenuLire_],
     menuEnregistrer: ['equipe', actMenuEnregistrer_],
     menuPublier: ['equipe', actMenuPublier_],
+    menuRenvoyerPdf: ['equipe', actMenuRenvoyerPdf_],
     menuHistorique: ['equipe', actMenuHistorique_],
     carteRupture: ['equipe', actCarteRupture_],
     dicoAjouter: ['equipe', actDicoAjouter_],
@@ -410,7 +411,10 @@ function actMenuLire_(p) {
   const g = reglages_();
   const res = { d: d, carte: [],
     prix: prixMenu_(g), fro: fromagesInfo_(g), max: Math.max(1, Math.min(8, Number(g.menu_max_choix) || 5)), jours: g.menu_jours,
-    plats: platsConnus_(), dico: dicoMots_(), bo: boissonsDuMenu_(g) };
+    plats: platsConnus_(), dico: dicoMots_(), bo: boissonsDuMenu_(g), auj: aujourdhui_() };
+  // v2.6.8 : la tablette vérifie si une publication restée sans réponse est bien arrivée (numéro tiré par la tablette)
+  const pid = pidValide_(p.pid);
+  if (pid) { const x = CacheService.getScriptCache().get('menupid:' + pid); res.pub = x ? JSON.parse(x) : null; }
   const ligne = ligneMenu_(d);
   if (ligne) {
     const r = lireLigne_(onglet_(T.MENUS), ligne);
@@ -463,6 +467,8 @@ function actMenuPublier_(p, ctx) {
   if (!m.e.length && !m.p.length && !m.s.length) throw err_('Le menu est vide.');
   const pdf = pdfMenu_(p.pdf);
   const g = reglages_();
+  const pv = pagesVersion_(p.pv), pid = pidValide_(p.pid);
+  const pages = pv ? ' | pages ' + pv : ' | anciennes pages (avant v2.6.8)';
   const res = verrou_(function () {
     const sh = onglet_(T.MENUS);
     let ligne = ligneMenu_(d);
@@ -470,6 +476,15 @@ function actMenuPublier_(p, ctx) {
     let deja = 0, version = 1;
     if (ligne) {
       const r = lireLigne_(sh, ligne);
+      // v2.6.8 (4a) : même menu que celui déjà publié → ni nouvelle version, ni PDF, ni nouvelle story (rafales de « Republier »).
+      if (r.publie && r.publie === JSON.stringify(m)) {
+        if (r.statut !== 'publie') {
+          ecrireCellules_(sh, ligne, COLS.Menus, { statut: 'publie', brouillon: r.publie, version: String((Number(r.version) || 0) + 1), maj_le: now, maj_par: ctx.qui });
+          CacheService.getScriptCache().remove('mjour:' + d);
+        }
+        journal_(ctx.qui, 'menu_deja_publie', d, 'identique à la publication de ' + heureCourte_(r.publie_le) + ' : rien renvoyé' + pages);
+        return { deja: 1, corrige: (Number(r.nb_publications) || 1) > 1, publie_le: r.publie_le, publie_par: r.publie_par, v: Number(r.version) || 0, nb: Number(r.nb_publications) || 1 };
+      }
       deja = Number(r.nb_publications) || 0;
       version = (Number(r.version) || 0) + 1;
       ecrireCellules_(sh, ligne, COLS.Menus, { statut: 'publie', version: String(version), brouillon: JSON.stringify(m), publie: JSON.stringify(m),
@@ -482,12 +497,16 @@ function actMenuPublier_(p, ctx) {
     CacheService.getScriptCache().remove('mjour:' + d);
     if (!prop_('MENU_DERNIER') || d >= prop_('MENU_DERNIER')) propSet_('MENU_DERNIER', d);
     majMenuPublic_();
-    journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m) + (p.bx ? ' | encadré boissons retiré faute de place' : ''));
-    return { corrige: deja > 0, publie_le: now, v: version, nb: deja + 1 };
+    journal_(ctx.qui, deja ? 'menu_republie' : 'menu_publie', d, resumeMenu_(m) + (p.bx ? ' | encadré boissons retiré faute de place' : '') + pages);
+    return { corrige: deja > 0, publie_le: now, publie_par: ctx.qui, v: version, nb: deja + 1 };
   });
+  const avert = [];
+  res.sto = storyReseaux_(g).length ? 1 : 0;   // v2.6.8 : la tablette annonce « Prochaine étape : la story » seulement si un réseau est actif
   // v2.6 : image de la story (JPEG 1080 × 1920 fabriqué par la tablette), contrôlée et rangée avec cette version publiée (B5).
-  res.story = 0;
-  if (p.img) {
+  // v2.6.8 : menu déjà publié → l'image n'est rangée que si elle manque pour la version publiée (sans PDF ni nouvelle version).
+  const imgAvant = storyMenu_(d).img;
+  res.story = res.deja && imgAvant ? 1 : 0;
+  if (p.img && !(res.deja && imgAvant)) {
     try {
       const oct = imageStory_(p.img);
       const avant = lireLigne_(onglet_(T.MENUS), ligneMenu_(d)).story;
@@ -495,26 +514,87 @@ function actMenuPublier_(p, ctx) {
       verrou_(function () { ecrireCellules_(onglet_(T.MENUS), ligneMenu_(d), COLS.Menus, { story: val }); });
       CacheService.getScriptCache().remove('mjour:' + d);
       res.story = 1;
+      if (res.deja) { res.imgAjoutee = 1; journal_(ctx.qui, 'story_image_ajoutee', d + ' v' + res.nb, 'image de la story rangée pour le menu déjà publié' + pages); }
     } catch (e) {
       journal_(ctx.qui, 'story_image_refusee', d, e && e.utilisateur ? e.message : 'rangement impossible');
       res.avertStory = 'Image de la story refusée (' + (e && e.utilisateur ? e.message : 'rangement impossible') + ') : la story ne pourra pas être publiée pour cette version.';
     }
   }
+  // v2.6.8 (point 1) : publication sans image alors qu'un réseau story est actif.
+  // Pages d'avant la v2.6.8 (rien dans p.pv) : elles ne savent pas fabriquer l'image → message affiché par la tablette (avertissement).
+  // Pages v2.6.8 et suivantes : elles affichent elles-mêmes la raison (image refusée ou impossible à fabriquer) → pas de second message.
+  if (!p.img && !res.story && storyReseaux_(g).length) {
+    res.sansImg = 1;
+    journal_(ctx.qui, 'story_sans_image', d + ' v' + res.nb, pv ? 'image non fabriquée par la tablette (message affiché par la tablette)' + pages : 'appli pas à jour sur cet appareil : rechargez l\'appli' + pages);
+    if (!pv) avert.push('Cette tablette n\'a pas envoyé l\'image de la story : rechargez l\'appli, puis republiez.');
+  }
+  // Menu déjà publié : rien d'autre, sauf si l'envoi du PDF de cette publication avait échoué (« Réessayez Publier » des anciennes pages).
+  const cache = CacheService.getScriptCache();
+  if (res.deja && !cache.get('menumailko:' + d)) {
+    res.mail = false;
+    if (!pv) avert.unshift('Ce menu était déjà publié à ' + heureCourte_(res.publie_le) + ', identique : rien n\'a été renvoyé (ni nouvelle version, ni PDF).');
+    if (avert.length) res.avertissement = avert.join(' ');
+    memoPid_(pid, d, res);
+    return res;
+  }
+  memoPid_(pid, d, res);   // publié : la tablette peut le vérifier même si la réponse se perd pendant l'envoi du PDF
   // Envoi du PDF pour l'impression (après l'enregistrement : le site est à jour même si le mail échoue).
   res.mail = false;
   const dest = g.dest_menu || g.dest_autre;
-  if (!dest) { res.avertissement = 'Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'; return res; }
-  try {
-    const jl = jourLong_(d);
-    const titre = 'Menu du jour – ' + jl.charAt(0).toUpperCase() + jl.slice(1) + (res.corrige ? ' (corrigé)' : '');
-    envoyerMail_(dest, titre, 'Bonjour,\n\nVoici le menu du jour du ' + jourLong_(d) + (res.corrige ? ', corrigé' : '') + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jourLong_(d) + '.') + '\n\nLe module de réservation',
-      false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
-    res.mail = true;
-  } catch (e) {
-    console.error(masquer_(e && e.stack ? e.stack : e));
-    res.avertissement = 'Le menu est en ligne, mais le PDF n\'a pas pu être envoyé par mail. Réessayez « Publier » dans un moment.';
+  if (!dest) { cache.put('menumailko:' + d, '1', 86400); avert.unshift('Le PDF n\'a pas été envoyé : adresse « dest_menu » à régler par un patron.'); }
+  else {
+    try {
+      if (res.deja) envoyerPdfMenu_(dest, d, pdf, g, ' (renvoi)', ', renvoyé (l\'envoi précédent avait échoué)');
+      else envoyerPdfMenu_(dest, d, pdf, g, res.corrige ? ' (corrigé)' : '', res.corrige ? ', corrigé' : '');
+      res.mail = true;
+      cache.remove('menumailko:' + d);
+      if (res.deja) journal_(ctx.qui, 'menu_pdf_renvoye', d, 'PDF renvoyé : l\'envoi de la publication de ' + heureCourte_(res.publie_le) + ' avait échoué' + pages);
+    } catch (e) {
+      console.error(masquer_(e && e.stack ? e.stack : e));
+      cache.put('menumailko:' + d, '1', 86400);
+      res.mailErr = 1;
+      avert.unshift(pv ? 'Le menu est en ligne, mais le PDF n\'a pas pu être envoyé par mail : « Renvoyer le PDF » dans un moment.' : 'Le menu est en ligne, mais le PDF n\'a pas pu être envoyé par mail. Réessayez « Publier » dans un moment.');
+    }
   }
+  if (avert.length) res.avertissement = avert.join(' ');
+  memoPid_(pid, d, res);
   return res;
+}
+
+/** v2.6.8 (4a) : renvoyer le PDF du menu publié pour le réimprimer (rien d'autre ne change : ni le site, ni la version, ni la story). */
+function actMenuRenvoyerPdf_(p, ctx) {
+  if (p.confirme !== true) throw err_('Confirmation manquante.');
+  const d = dateValide_(p.d);
+  const pdf = pdfMenu_(p.pdf);
+  const ligne = ligneMenu_(d);
+  const r = ligne ? lireLigne_(onglet_(T.MENUS), ligne) : null;
+  if (!r || !r.publie) throw err_('Ce menu n\'est pas encore publié : utilisez « Publier ».');
+  if (r.statut !== 'publie') throw err_('Le menu a été modifié depuis sa publication : republiez-le (le PDF corrigé partira avec).');
+  limiteCle_('renvoipdf:' + d, 5, 3600, 'PDF déjà renvoyé 5 fois en une heure : regardez dans la boîte mail du bistrot.');
+  const g = reglages_();
+  const dest = g.dest_menu || g.dest_autre;
+  if (!dest) throw err_('Adresse « dest_menu » à régler par un patron : le PDF ne peut pas partir.');
+  try { envoyerPdfMenu_(dest, d, pdf, g, ' (renvoi)', ', renvoyé à votre demande (le menu publié n\'a pas changé)'); CacheService.getScriptCache().remove('menumailko:' + d); }
+  catch (e) { console.error(masquer_(e && e.stack ? e.stack : e)); throw err_('Le PDF n\'a pas pu être envoyé par mail. Réessayez dans un moment.'); }
+  journal_(ctx.qui, 'menu_pdf_renvoye', d, 'PDF renvoyé pour l\'impression (publication de ' + heureCourte_(r.publie_le) + ')' + (pagesVersion_(p.pv) ? ' | pages ' + pagesVersion_(p.pv) : ''));
+  return { mail: true, le: maintenant_() };
+}
+
+function envoyerPdfMenu_(dest, d, pdf, g, suffixe, precision) {
+  const jl = jourLong_(d);
+  envoyerMail_(dest, 'Menu du jour – ' + jl.charAt(0).toUpperCase() + jl.slice(1) + suffixe,
+    'Bonjour,\n\nVoici le menu du jour du ' + jl + precision + ', à imprimer (PDF en pièce jointe).\n\nIl est en ligne sur la page « Le midi » du site' + (d === aujourdhui_() ? '.' : ' à partir du ' + jl + '.') + '\n\nLe module de réservation',
+    false, { nom: g.nom_menu, pj: { nom: 'menu-du-jour-' + d + '.pdf', b64: pdf } });
+}
+
+/** Numéro tiré par la tablette pour une publication (vérification après une réponse perdue) : 8 à 40 lettres ou chiffres. */
+function pidValide_(v) { const s = String(v || ''); return /^[A-Za-z0-9]{8,40}$/.test(s) ? s : ''; }
+function pagesVersion_(v) { const s = String(v || ''); return /^v\d+(\.\d+){1,3}$/.test(s) ? s : ''; }
+function heureCourte_(h) { const x = String(h || '').match(/(\d{2}):(\d{2})/); return x ? x[1] + 'h' + x[2] : ''; }
+function memoPid_(pid, d, res) {
+  if (!pid) return;
+  CacheService.getScriptCache().put('menupid:' + pid, JSON.stringify({ d: d, le: res.publie_le, nb: res.nb, deja: res.deja ? 1 : 0, story: res.story ? 1 : 0, sto: res.sto ? 1 : 0, corrige: res.corrige ? 1 : 0,
+    mail: res.mail === undefined ? -1 : (res.mail ? 1 : 0) }), 21600);
 }
 
 function actMenuHistorique_() {

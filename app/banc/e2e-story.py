@@ -20,6 +20,8 @@ try:
             t0 = time.time(); pg.click('.btn.principal:text-is("Republier")'); pg.click('.voile .btn.principal:text-is("Republier")')
             # attente image par image (rAF) : Chrome sans écran n'encode le JPEG du PDF que pendant les temps morts entre deux images
             pg.wait_for_function("!!Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('en story'))", timeout=30000); res['republication avec image (s)'] = round(time.time()-t0, 2)
+            pg.wait_for_selector('.voile.attente .btn:text-is("OK")', timeout=30000); res['fenêtre fin menu'] = pg.inner_text('.voile.attente .boite')
+            pg.screenshot(path='attente-menu-fin-ordi.png'); pg.click('.voile.attente .btn:text-is("OK")')
             res['bouton'] = pg.inner_text('button:has-text("en story")')
             pg.click('button:has-text("en story")'); pg.wait_for_selector('.voile img[alt="Image de la story"]')
             im = pg.evaluate("(() => { const i = document.querySelector('.voile img[alt=\"Image de la story\"]'); return [i.naturalWidth, i.naturalHeight]; })()")
@@ -27,7 +29,9 @@ try:
             res['texte confirmation'] = pg.inner_text('.voile .info')
             pg.screenshot(path='story-confirmation-'+nom+'.png')
             t0 = time.time(); pg.click('.voile .btn.principal:text-is("Publier la story")')
-            pg.wait_for_selector('text=SIMULATION à', timeout=20000); res['story (s)'] = round(time.time()-t0, 2)
+            pg.wait_for_selector('.voile.attente .btn:text-is("OK")', timeout=30000); res['story (s)'] = round(time.time()-t0, 2)
+            res['fenêtre fin story'] = pg.inner_text('.voile.attente .boite'); pg.screenshot(path='attente-story-fin-ordi.png'); pg.click('.voile.attente .btn:text-is("OK")')
+            pg.wait_for_selector('.panneau:has-text("STORY") >> text=SIMULATION à', timeout=20000)
             res['états'] = pg.locator('.panneau:has-text("STORY") .aide').all_inner_texts()[:2]
             res['bouton après'] = pg.locator('button:has-text("en story")').count()
             pg.click('.hb:text-is("← Réservations")'); pg.wait_for_selector('.carte'); time.sleep(1.5)

@@ -282,8 +282,51 @@ ok(call('reglage', { k: 'boissons_note', v: '' }, null, S2).ok && call('menuLire
 ok(call('reglage', { k: 'boissons_actif', v: 'non' }, null, S2).ok && call('menuLire', { d: today }, J).r.bo === null, 'v2.5 : encadré désactivable');
 call('reglage', { k: 'boissons_actif', v: 'oui' }, null, S2); call('reglage', { k: 'boissons_note', v: 'Retrouvez la carte des boissons sous votre menu.' }, null, S2);
 ok(!call('menuPublic', {}).r.bo && !JSON.stringify(call('jour', { d: today }, J).r.mj || {}).includes('Badoit'), 'v2.5 : rien sur le site ni sur l\'écran du jour');
-ok(call('menuPublier', { d: today, m: menu, pdf: pdfMenu, confirme: true, bx: true }, J).ok && / encadré boissons retiré faute de place$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_republie').pop()[4]), 'v2.5 : « encadré retiré faute de place » noté au journal');
+ok(call('menuPublier', { d: today, m: Object.assign({}, menu, { s: [{ n: 'Crème brûlée' }] }), pdf: pdfMenu, confirme: true, bx: true }, J).ok && / encadré boissons retiré faute de place \| anciennes pages \(avant v2\.6\.8\)$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_republie').pop()[4]), 'v2.5 : « encadré retiré faute de place » noté au journal');
 const nbB = sheets.Boissons.rows.length; sheets.Boissons.rows.splice(1); ctx.CacheService.getScriptCache().remove('boissons');
 ok(call('boissonsListe', {}, null, S2).r.length === 0 && sheets.Boissons.rows.length === 1 && nbB === 6, 'v2.5 : onglet existant jamais ré-écrit');
+
+// v2.6.8 (4a) : publication identique = rien de nouveau ; « Renvoyer le PDF » ; vérification d'une publication sans réponse
+const mJ = Object.assign({}, menu, { e: [{ n: 'Œuf mimosa', d: 'maison' }] });
+const sujet = m => Buffer.from(m.match(/^Subject: =\?UTF-8\?B\?(.*)\?=/m)[1], 'base64').toString();
+let nbx = stats.mails.length;
+let rx = call('menuPublier', { d: today, m: mJ, pdf: pdfMenu, confirme: true, pid: 'P1abcdefgh', pv: 'v2.6.8' }, J);
+const nbPub = Number(sheets.Menus.rows.find(l => l[0] === today)[9]);
+ok(rx.ok && !rx.r.deja && rx.r.mail && stats.mails.length === nbx + 1 && / \| pages v2\.6\.8$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_republie').pop()[4]), 'v2.6.8 : publication normale (version des pages au journal)');
+let pubx = call('menuLire', { d: today, pid: 'P1abcdefgh' }, J).r.pub;
+ok(pubx && pubx.d === today && pubx.nb === nbPub && pubx.mail === 1 && pubx.deja === 0 && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(pubx.le), 'v2.6.8 : la tablette retrouve sa publication par son numéro (réponse perdue)');
+ok(call('menuLire', { d: today, pid: 'Pinconnu99' }, J).r.pub === null && !('pub' in call('menuLire', { d: today, pid: '<script>' }, J).r) && !('pub' in call('menuLire', { d: today }, J).r), 'v2.6.8 : numéro inconnu → null ; numéro invalide ou absent → rien');
+nbx = stats.mails.length;
+rx = call('menuPublier', { d: today, m: mJ, pdf: pdfMenu, confirme: true, pid: 'P2abcdefgh', pv: 'v2.6.8' }, J);
+ok(rx.ok && rx.r.deja === 1 && rx.r.mail === false && !rx.r.avertissement && stats.mails.length === nbx && Number(sheets.Menus.rows.find(l => l[0] === today)[9]) === nbPub && rx.r.nb === nbPub, 'v2.6.8 (4a) : même menu republié → ni nouvelle version ni PDF');
+ok(/^identique à la publication de \d{2}h\d{2} : rien renvoyé \| pages v2\.6\.8$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_deja_publie').pop()[4]) && call('menuLire', { d: today, pid: 'P2abcdefgh' }, J).r.pub.deja === 1, 'v2.6.8 : « déjà publié » au journal et retrouvable par son numéro');
+rx = call('menuPublier', { d: today, m: mJ, pdf: pdfMenu, confirme: true }, J);
+ok(rx.r.deja === 1 && /^Ce menu était déjà publié à \d{2}h\d{2}, identique : rien n'a été renvoyé \(ni nouvelle version, ni PDF\)\. Cette tablette n'a pas envoyé l'image de la story : rechargez l'appli, puis republiez\.$/.test(rx.r.avertissement) && / \| anciennes pages \(avant v2\.6\.8\)$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_deja_publie').pop()[4]), 'v2.6.8 : anciennes pages → message « déjà publié à HHhMM » dans l\'avertissement');
+call('menuEnregistrer', { d: today, m: Object.assign({}, mJ, { p: [{ n: 'Autre plat' }] }) }, J);
+ok(call('menuLire', { d: today }, J).r.menu.statut === 'modifie', 'brouillon modifié après publication');
+ok(/modifié depuis sa publication/.test(call('menuRenvoyerPdf', { d: today, pdf: pdfMenu, confirme: true }, J).m), 'v2.6.8 : « Renvoyer le PDF » refusé si le menu a été modifié (il faut republier)');
+call('menuEnregistrer', { d: today, m: mJ }, J);
+rx = call('menuPublier', { d: today, m: mJ, pdf: pdfMenu, confirme: true, pv: 'v2.6.8' }, J);
+ok(rx.r.deja === 1 && call('menuLire', { d: today }, J).r.menu.statut === 'publie' && Number(sheets.Menus.rows.find(l => l[0] === today)[9]) === nbPub, 'v2.6.8 : brouillon revenu au menu publié + Publier → redevient « publié », sans nouvelle version');
+ok(!call('menuRenvoyerPdf', { d: today, pdf: pdfMenu }, J).ok && !call('menuRenvoyerPdf', { d: today, pdf: Buffer.from('xx').toString('base64'), confirme: true }, J).ok, 'v2.6.8 : renvoi : confirmation et vrai PDF exigés');
+ok(/pas encore publié/.test(call('menuRenvoyerPdf', { d: ctx.ajouterJours_(today, 5), pdf: pdfMenu, confirme: true }, J).m), 'v2.6.8 : renvoi d\'un menu jamais publié refusé');
+nbx = stats.mails.length;
+rx = call('menuRenvoyerPdf', { d: today, pdf: pdfMenu, confirme: true, pv: 'v2.6.8' }, J);
+ok(rx.ok && rx.r.mail && stats.mails.length === nbx + 1 && /\(renvoi\)$/.test(sujet(stats.mails[nbx])) && /filename="menu-du-jour-/.test(stats.mails[nbx]) && Number(sheets.Menus.rows.find(l => l[0] === today)[9]) === nbPub, 'v2.6.8 : « Renvoyer le PDF » : PDF renvoyé avec « (renvoi) », rien d\'autre ne change');
+ok(/^PDF renvoyé pour l'impression \(publication de \d{2}h\d{2}\) \| pages v2\.6\.8$/.test(sheets.Journal.rows.filter(l => l[2] === 'menu_pdf_renvoye').pop()[4]), 'v2.6.8 : renvoi noté au journal');
+for (let k = 0; k < 4; k++) call('menuRenvoyerPdf', { d: today, pdf: pdfMenu, confirme: true }, J);
+ok(/5 fois en une heure/.test(call('menuRenvoyerPdf', { d: today, pdf: pdfMenu, confirme: true }, J).m), 'v2.6.8 : renvoi limité à 5 par heure');
+// Envoi du PDF en échec : « Republier » à l'identique (anciennes pages) renvoie le PDF, sans nouvelle version
+const envoiGmail = ctx.Gmail.Users.Messages.send;
+ctx.Gmail.Users.Messages.send = () => { throw new Error('Gmail indisponible'); };
+const mK = Object.assign({}, menu, { e: [{ n: 'Poireaux vinaigrette' }] });
+rx = call('menuPublier', { d: today, m: mK, pdf: pdfMenu, confirme: true, pid: 'P3abcdefgh' }, J);
+ctx.Gmail.Users.Messages.send = envoiGmail;
+ok(rx.ok && rx.r.mail === false && rx.r.mailErr === 1 && /Réessayez « Publier »/.test(rx.r.avertissement) && call('menuLire', { d: today, pid: 'P3abcdefgh' }, J).r.pub.mail === 0, 'v2.6.8 : PDF en échec : menu en ligne, avertissement, vérification « mail : 0 »');
+nbx = stats.mails.length;
+rx = call('menuPublier', { d: today, m: mK, pdf: pdfMenu, confirme: true }, J);
+ok(rx.r.deja === 1 && rx.r.mail === true && stats.mails.length === nbx + 1 && /\(renvoi\)$/.test(sujet(stats.mails[nbx])) && sheets.Journal.rows.filter(l => l[2] === 'menu_pdf_renvoye').pop()[4].indexOf('avait échoué') > 0, 'v2.6.8 : envoi précédent en échec → la republication identique renvoie le PDF');
+nbx = stats.mails.length;
+ok(call('menuPublier', { d: today, m: mK, pdf: pdfMenu, confirme: true }, J).r.mail === false && stats.mails.length === nbx, 'v2.6.8 : … une seule fois');
 
 console.log('MOTEUR : ' + nbOk + ' contrôles OK');

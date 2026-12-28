@@ -24,6 +24,9 @@ function jpeg(l, h) {
 const IMG = jpeg(1080, 1920);
 const pdf = Buffer.from('%PDF-1.4 menu').toString('base64');
 const menu = { e: [{ n: 'Velouté', d: 'courge' }], p: [{ n: 'Steak de céleri', v: 1 }], s: [{ n: 'Tarte' }], fr: [] };
+// v2.6.8 : une publication identique à la dernière ne crée plus de version ; chaque republication voulue change donc une description.
+let nVar = 0;
+const varie = () => Object.assign({}, menu, { e: [{ n: 'Velouté', d: 'courge, version ' + (++nVar) }] });
 
 // Faux Internet : chaque test règle « scenario »
 let scenario = {};
@@ -87,13 +90,13 @@ aHeure(B, '11:00');
 const auj = B.ctx.aujourdhui_();
 
 // --- Image de la story rangée à la publication (B5)
-let r = call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: Buffer.from('\x89PNG\r\n').toString('base64') }, J);
+let r = call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: Buffer.from('\x89PNG\r\n').toString('base64') }, J);
 ok(r.ok && r.r.story === 0 && /pas un vrai JPEG/.test(r.r.avertStory), 'B5 : image qui n\'est pas un JPEG refusée (le menu est quand même publié)');
-r = call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: jpeg(1080, 1350) }, J);
+r = call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: jpeg(1080, 1350) }, J);
 ok(r.ok && r.r.story === 0 && /1080 × 1350/.test(r.r.avertStory), 'B5 : JPEG qui n\'est pas 1080 × 1920 refusé');
-ok(/trop lourde/.test(B.ctx.api_({ a: 'menuPublier', p: { d: auj, m: menu, pdf, confirme: true, img: Buffer.alloc(8 * 1024 * 1024 + 10, 1).toString('base64') }, j: J, e: 'test' }).r.avertStory), 'B5 : image de plus de 8 Mo refusée');
+ok(/trop lourde/.test(B.ctx.api_({ a: 'menuPublier', p: { d: auj, m: varie(), pdf, confirme: true, img: Buffer.alloc(8 * 1024 * 1024 + 10, 1).toString('base64') }, j: J, e: 'test' }).r.avertStory), 'B5 : image de plus de 8 Mo refusée');
 ok(!call('storyPublier', { d: auj, confirme: true }, J).ok, 'pas d\'image rangée pour la version publiée : story refusée');
-r = call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+r = call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 ok(r.ok && r.r.story === 1 && /\|4$/.test(B.sheets.Menus.rows[1][10]), 'B5 : image rangée avec la version publiée (4e publication)');
 ok(Object.values(B.fichiers).filter(f => /^story-/.test(f.name) && !f.trashed).length === 1, 'une seule image gardée par date (les anciennes à la corbeille)');
 
@@ -137,9 +140,9 @@ oublierAlertes();
 ok(/10 minutes minimum/.test(call('storyPublier', { d: auj, confirme: true }, J).m), 'B8 : 10 minutes minimum entre deux stories');
 aHeure(B, '11:12');
 ok(call('storyPublier', { d: auj, confirme: true }, J).r.res.ig.e === 'simule', 'story corrigée publiée (simulation) après 10 min');
-aHeure(B, '11:24'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '11:24'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 ok(call('storyPublier', { d: auj, confirme: true }, J).ok, '3e story du jour');
-aHeure(B, '11:36'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '11:36'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 ok(/3 stories par jour/.test(call('storyPublier', { d: auj, confirme: true }, J).m), 'B8 : 3 stories par jour au maximum par réseau');
 regl('story_max_jour', '9');
 
@@ -184,7 +187,7 @@ ok(appelMe && appelMe.o.headers.Authorization === 'Bearer ' + CLE_TEST && !/acce
 // --- Vrai envoi Instagram sur le compte de test (5.4), Facebook toujours simulé en TEST
 regl('story_simulation', 'non'); regl('facebook_actif', 'oui');
 regl('gcs_bucket', BUCKET); regl('gcs_compte_service', SA);
-aHeure(B, '12:00'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '12:00'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 scenario = Object.assign({}, IG_OK);
 stats.appels.length = 0;
 r = call('storyPublier', { d: auj, confirme: true }, J);
@@ -207,7 +210,7 @@ ok(JSON.parse(gat.o.payload).lifetime === '600s' && JSON.parse(gat.o.payload).sc
 ok(stats.appels.filter(a => a.u.startsWith('https://storage.googleapis.com/')).every(a => a.o.headers.Authorization === 'Bearer ' + JETON_SA), 'B6 : tout le travail sur le bucket fait par le compte de service');
 
 // Conteneur en échec : image effacée quand même, échec, alerte, jamais de nouvel essai automatique
-aHeure(B, '12:15'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '12:15'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 scenario = Object.assign({}, IG_OK, { 'get /ID': { corps: { status_code: 'ERROR' } } });
 oublierAlertes(); stats.appels.length = 0;
 r = call('storyPublier', { d: auj, confirme: true }, J);
@@ -222,7 +225,7 @@ r = call('storyPublier', { d: auj, confirme: true, r: ['ig'] }, J);
 ok(r.r.res.ig.e === 'reussi' && r.r.res.fb.e === 'simule', 'B7 : « réessayer » sur le seul réseau en échec');
 
 // Publication sans réponse claire → « incertain » ; le réessai vérifie le conteneur et ne republie pas
-aHeure(B, '12:45'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '12:45'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 scenario = Object.assign({}, IG_OK, { 'post /IG/media_publish': { exception: 'Timeout' } });
 r = call('storyPublier', { d: auj, confirme: true }, J);
 ok(r.r.res.ig.e === 'incertain', 'B7 : pas de réponse claire → « incertain », pas « échec »');
@@ -232,7 +235,7 @@ r = call('storyPublier', { d: auj, confirme: true, r: ['ig'] }, J);
 ok(r.r.res.ig.e === 'reussi' && !stats.appels.some(a => a.u.endsWith('/media_publish') || a.u.includes('storage')), 'B7 : réessai d\'un incertain = vérification du conteneur, aucune 2e publication');
 
 // Quota Instagram atteint
-aHeure(B, '13:00'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '13:00'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 scenario = Object.assign({}, IG_OK, { 'get /IG/content_publishing_limit': { corps: { data: [{ quota_usage: 100, config: { quota_total: 100 } }] } } });
 r = call('storyPublier', { d: auj, confirme: true }, J);
 ok(r.r.res.ig.e === 'echec' && /quota/.test(r.r.res.ig.m) && !stats.appels.some(a => a.u.endsWith('/media')), 'B8 : quota Instagram lu avant de publier');
@@ -308,7 +311,7 @@ oublierAlertes(); regl('story_simulation', 'oui'); const nbJ = journal('meta_con
 B.ctx.controlesStoryNuit_();
 ok(alertes().length === nbA && journal('meta_controle').length === nbJ, 'constat 5 : sans clé mais en simulation → rien à signaler');
 regl('story_simulation', 'non');
-aHeure(B, '13:15'); call('menuPublier', { d: auj, m: menu, pdf, confirme: true, img: IMG }, J);
+aHeure(B, '13:15'); call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG }, J);
 ok(/Aucune clé Meta/.test(call('storyPublier', { d: auj, confirme: true }, J).m), 'sans clé : publication réelle refusée');
 regl('instagram_actif', 'non'); regl('facebook_actif', 'non');
 ok(/désactivés/.test(call('storyPublier', { d: auj, confirme: true }, J).m), 'B10 : réseaux coupés un par un');
@@ -327,7 +330,7 @@ ok(/voit 1 page/.test(P.call('metaCle', { cle: CLE_PROD }, null, P.S).m), 'B2 : 
 scenario.pages = [{ id: PAGE, instagram_business_account: { id: IG_PROD } }];
 ok(P.call('metaCle', { cle: CLE_PROD }, null, P.S).ok, 'PROD : clé de l\'utilisateur « Menu du jour » acceptée');
 P.regl('story_simulation', 'non'); P.regl('facebook_actif', 'oui'); P.regl('instagram_actif', 'non'); P.regl('story_max_jour', '9');
-P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 const FB_OK = {
   'get /PAGE': { corps: { access_token: JETON_PAGE, id: PAGE } },
   'post /PAGE/photos': { corps: { id: '5550000000001' } },
@@ -342,7 +345,7 @@ ok(ph && ph.o.payload.published === 'false' && ph.o.payload.source && ph.o.paylo
 ok(!stats.appels.some(a => a.u.includes('storage.googleapis.com') || a.u.includes('iamcredentials')), 'C : Facebook ne passe pas par le bucket ni par un lien');
 ok(ph.o.headers.Authorization === 'Bearer ' + JETON_PAGE && stats.appels.find(a => a.u.includes('fields=access_token')).o.headers.Authorization === 'Bearer ' + CLE_PROD, 'B3 : jeton de la seule page attendue, en en-tête');
 // photo_stories sans réponse claire → incertain ; réessai : vérification /stories, photo réutilisée, rien republié
-aHeure(P.B, '11:15'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '11:15'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 scenario = Object.assign({}, FB_OK, { 'post /PAGE/photos': { corps: { id: '5550000000011' } }, 'post /PAGE/photo_stories': { code: 503, corps: 'Service Unavailable' } });
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.r.res.fb.e === 'incertain', 'B7 : Facebook sans réponse claire → « incertain »');
@@ -351,7 +354,7 @@ stats.appels.length = 0;
 r = P.call('storyPublier', { d: aujP, confirme: true, r: ['fb'] }, P.J);
 ok(r.r.res.fb.e === 'reussi' && r.r.res.fb.id === '5550000000012' && !stats.appels.some(a => /\/photos$|\/photo_stories$/.test(a.u)), 'B7 : « incertain » vérifié par GET /stories : rien republié');
 // Échec clair → réessai explicite qui réutilise le photo_id
-aHeure(P.B, '11:30'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '11:30'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 scenario = Object.assign({}, FB_OK, { 'post /PAGE/photos': { corps: { id: '5550000000021' } }, 'post /PAGE/photo_stories': { code: 400, corps: { error: { code: 100, message: 'refus ' + JETON_PAGE } } } });
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.r.res.fb.e === 'echec' && r.r.res.fb.m === 'refus de Meta (code 100)', 'B4 : message d\'erreur sans texte brut de Meta');
@@ -362,12 +365,12 @@ const ps = stats.appels.find(a => a.u.endsWith('/photo_stories'));
 ok(r.r.res.fb.e === 'reussi' && !stats.appels.some(a => a.u.endsWith('/photos')) && ps.o.payload.photo_id === '5550000000021', 'B7 : le réessai réutilise le photo_id (pas de nouvelle photo)');
 // Réponse Meta contenant un faux jeton de page : jamais recopiée
 scenario = Object.assign({}, FB_OK, { 'get /PAGE': { code: 500, corps: '{"access_token":"' + JETON_PAGE + '"' } });
-aHeure(P.B, '11:45'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '11:45'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.ok && /incomplète|refus/.test(r.r.res.fb.m), 'B4 : réponse illisible contenant un jeton : message neutre');
 
 // « En cours » resté bloqué (exécution coupée) : affiché « incertain », réessai qui vérifie d'abord
-aHeure(P.B, '12:00'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '12:00'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 const vP = P.call('menuLire', { d: aujP }, P.J).r.story.v;
 P.B.sheets.Stories.rows.push([aujP + '|' + vP + '|fb', aujP, String(vP), 'fb', 'en_cours', '', '', '', '5550000000031', P.B.ctx.maintenant_(), P.B.ctx.maintenant_(), '', 'Tablette bar', '']);
 ok(P.call('menuLire', { d: aujP }, P.J).r.story.res.fb.e === 'en_cours', 'en cours depuis moins de 5 min : affiché « en cours »');
@@ -379,14 +382,14 @@ r = P.call('storyVerifier', { d: aujP, r: 'fb' }, P.J);
 ok(r.ok && r.r.e === 'reussi' && !stats.appels.some(a => /\/photos$|\/photo_stories$/.test(a.u)), 'bouton « Vérifier » : story retrouvée, rien republié');
 // Un réseau refusé par un garde-fou n'efface pas le résultat de l'autre
 P.regl('instagram_actif', 'oui'); P.regl('story_simulation', 'oui');
-aHeure(P.B, '12:20'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '12:20'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 P.regl('story_max_jour', '1');
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.ok && r.r.res.ig.e === 'simule' && r.r.res.fb.e === 'refuse' && /1 stories par jour/.test(r.r.res.fb.m), 'garde-fou sur un réseau : l\'autre réseau est publié quand même');
 P.regl('story_max_jour', '9'); P.regl('instagram_actif', 'non'); P.regl('story_simulation', 'non');
 
 // v2.6.1, constat 3 : photo réutilisée refusée par Meta → « incertain — probablement déjà publiée », code exact noté
-aHeure(P.B, '12:40'); P.call('menuPublier', { d: aujP, m: menu, pdf, confirme: true, img: IMG }, P.J);
+aHeure(P.B, '12:40'); P.call('menuPublier', { d: aujP, m: varie(), pdf, confirme: true, img: IMG }, P.J);
 scenario = Object.assign({}, FB_OK, { 'post /PAGE/photos': { corps: { id: '5550000000041' } }, 'post /PAGE/photo_stories': { code: 400, corps: { error: { code: 100, message: 'x' } } } });
 r = P.call('storyPublier', { d: aujP, confirme: true }, P.J);
 ok(r.r.res.fb.e === 'echec', 'constat 3 : photo neuve refusée → « échec » (elle n\'a jamais pu servir)');
@@ -425,6 +428,31 @@ P.B.ctx.purgerMessages_ = purgeAvant; P.B.ctx.console = consoleAvant;
 const lnuit = P.journal('tache_nuit').pop()[4];
 ok(traces.length && traces.every(t => !t.includes(JETON_SCRIPT) && !t.includes(JETON_PAGE)) && /panne simulée \[masqué\] \[masqué\]/.test(lnuit), 'constat 6 : console.error et journal de nuit passent par masquer_');
 SECRETS.push(JETON_SCRIPT);
+
+/* ======================= v2.6.8 : image de la story et publication identique ======================= */
+regl('instagram_actif', 'oui'); regl('facebook_actif', 'non'); regl('dest_menu', 'boite@exemple.fr');
+aHeure(B, '14:00');
+const mv = varie();
+let nbMails = stats.mails.length;
+r = call('menuPublier', { d: auj, m: mv, pdf, confirme: true }, J);     // anciennes pages : pas de pv, pas d'image
+ok(r.ok && r.r.sansImg === 1 && r.r.story === 0 && /Cette tablette n'a pas envoyé l'image de la story : rechargez l'appli, puis republiez\./.test(r.r.avertissement) && r.r.mail === true, 'v2.6.8 : anciennes pages sans image, Instagram actif → avertissement « rechargez l\'appli, puis republiez » (affiché par les anciennes pages)');
+ok(/appli pas à jour sur cet appareil.*anciennes pages/.test(journal('story_sans_image').pop()[4]) && journal('story_sans_image').length === 1, 'v2.6.8 : journal « story_sans_image » (appareil, anciennes pages)');
+const nbAvant = Number(B.sheets.Menus.rows.find(l => l[0] === auj)[9]);
+nbMails = stats.mails.length;
+const fichiersAvant = Object.keys(B.fichiers).length;
+r = call('menuPublier', { d: auj, m: mv, pdf, confirme: true, img: IMG, pv: 'v2.6.8' }, J);   // même menu, depuis une tablette à jour
+ok(r.ok && r.r.deja === 1 && r.r.imgAjoutee === 1 && r.r.story === 1 && r.r.mail === false && !r.r.avertissement && stats.mails.length === nbMails, 'v2.6.8 (4a) : menu identique, image manquante → image rangée, sans PDF');
+ok(Number(B.sheets.Menus.rows.find(l => l[0] === auj)[9]) === nbAvant && new RegExp('\\|' + nbAvant + '$').test(B.sheets.Menus.rows.find(l => l[0] === auj)[10]) && Object.keys(B.fichiers).length === fichiersAvant + 1, 'v2.6.8 (4a) : ni nouvelle version ni nouveau PDF ; image rangée pour la version publiée');
+ok(journal('story_image_ajoutee').length === 1 && journal('menu_deja_publie').length === 1 && call('storyApercu', { d: auj }, J).ok, 'v2.6.8 : journal (déjà publié, image ajoutée) ; la story peut être publiée');
+r = call('menuPublier', { d: auj, m: mv, pdf, confirme: true, img: IMG, pv: 'v2.6.8' }, J);
+ok(r.r.deja === 1 && r.r.story === 1 && !r.r.imgAjoutee && Object.keys(B.fichiers).length === fichiersAvant + 1 && stats.mails.length === nbMails, 'v2.6.8 : 3e envoi identique : rien (image déjà là)');
+r = call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, pv: 'v2.6.8' }, J);   // tablette à jour qui n'a pas pu fabriquer l'image
+ok(r.r.sansImg === 1 && !r.r.avertissement && /message affiché par la tablette.*pages v2\.6\.8/.test(journal('story_sans_image').pop()[4]), 'v2.6.8 : pages à jour sans image → pas de second message (la tablette affiche le sien), noté au journal');
+regl('instagram_actif', 'non');
+r = call('menuPublier', { d: auj, m: varie(), pdf, confirme: true }, J);
+ok(!r.r.sansImg && !r.r.avertissement && r.r.sto === 0, 'v2.6.8 : aucun réseau story actif → pas d\'avertissement d\'image');
+regl('instagram_actif', 'oui');
+ok(call('menuPublier', { d: auj, m: varie(), pdf, confirme: true, img: IMG, pv: 'v2.6.8' }, J).r.sto === 1, 'v2.6.8 : la réponse dit si un réseau story est actif (« Prochaine étape : la story »)');
 
 /* ======================= Aucun secret nulle part (B4) ======================= */
 const partout = [];

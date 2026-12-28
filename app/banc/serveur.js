@@ -37,10 +37,15 @@ http.createServer((q, r) => {
 http.createServer((q, r) => {
   if (q.method === 'OPTIONS') { r.writeHead(405); return r.end(); } // Apps Script ne répond pas aux pré-vérifications CORS
   let b = ''; q.on('data', c => b += c); q.on('end', () => {
-    const attente = premier ? FROID : LAT; premier = false;
-    setTimeout(() => {
-      let res; try { res = G.ctx.api_(JSON.parse(b)); } catch (e) { res = { ok: false, m: String(e) }; }
-      r.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); r.end(JSON.stringify(res));
-    }, attente);
+    let attente = premier ? FROID : LAT; premier = false;
+    let a = ''; try { a = JSON.parse(b).a; } catch (e) { /* corps illisible */ }
+    const traiter = () => { try { return G.ctx.api_(JSON.parse(b)); } catch (e) { return { ok: false, m: String(e) }; } };
+    const repondre = res => { r.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); r.end(JSON.stringify(res)); };
+    // v2.6.8 : essais de la fenêtre d'attente. PUBLIER_LAT = serveur Google lent pour la publication du menu ;
+    // PUBLIER_PERDU = publication faite tout de suite, mais réponse perdue (elle n'arrive qu'après 95 s, la tablette a abandonné).
+    if (a === 'menuPublier' && process.env.PUBLIER_PERDU) { const res = traiter(); setTimeout(() => repondre(res), 95000); return; }
+    if (a === 'menuPublier' && process.env.PUBLIER_LAT) attente = Number(process.env.PUBLIER_LAT);
+    if (a === 'storyPublier' && process.env.STORY_LAT) attente = Number(process.env.STORY_LAT);
+    setTimeout(() => repondre(traiter()), attente);
   });
 }).listen(8091, () => console.log('prêt'));
