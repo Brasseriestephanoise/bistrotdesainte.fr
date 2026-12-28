@@ -547,7 +547,7 @@
         if (!minuteur) return;
         clearInterval(minuteur); minuteur = null; ph = null;
         jauge.classList.remove('orange');
-        if (o.ok) poser(100); else { jauge.classList.add(o.orange ? 'orange' : 'rouge'); pct.classList.add('cache'); }
+        if (o.ok) poser(100); else { jauge.classList.add(o.orange ? 'orange' : 'rouge'); pct.classList.add('cache'); h.style.color = o.orange ? 'var(--orange)' : 'var(--rouge)'; }
         h.textContent = o.titre; sous.classList.add('cache'); etape.textContent = '';
         vider(corps);
         (o.lignes || []).filter(Boolean).forEach(function (l) { corps.appendChild(el('p', { class: l.c || '', text: l.t || l })); });
