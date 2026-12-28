@@ -309,8 +309,9 @@
   }
 
 
-  /* ---------- Image story 1080 × 1920 : maquette « Story B · Crème » (bloc 7, B5 bis, validée le 23/12/2026) ---------- */
-  var SW = 1080, SH = 1920, S_DAM = 36, S_LIBRE_HAUT = 220, S_LIBRE_BAS = 200, S_MARGE = 70, S_NOM_MIN = 36, S_NOM_MAX = 44, S_NOM_GRAND = 52, S_AIR_MAX = 3;
+  /* ---------- Image story 1080 × 1920 : maquette « Story B · Crème » (bloc 7, B5 bis, validée le 23/12/2026),
+     style v2.6.7 (24/12) : rubriques en pastilles vertes, plats en 500 vert foncé ≈ 52 px, titre ≈ 92 px ---------- */
+  var SW = 1080, SH = 1920, S_DAM = 36, S_LIBRE_HAUT = 220, S_LIBRE_BAS = 200, S_MARGE = 70, S_NOM_MIN = 36, S_NOM_MAX = 52, S_NOM_GRAND = 52, S_AIR_MAX = 3, S_FONCE = '#0B3F24';
 
   /** « mercredi 9 décembre » (en toutes lettres, sans l'année, comme la maquette). */
   function jourStory(ymd) {
@@ -329,7 +330,7 @@
   }
 
   /**
-   * Mise en page de la story. z = taille des noms (44 → 36), e = espaces (1 = maquette, jusqu'à 0,3),
+   * Mise en page de la story. z = taille des noms (52 → 36 depuis la v2.6.7 ; 44 → 36 avant), e = espaces (1 = maquette, jusqu'à 0,3),
    * ouEnLigne = « ou » sur la ligne du nom au lieu d'une ligne à part (dernier recours, menus très chargés),
    * maxL = lignes maximum par nom. Les zones libres du haut (220) et du bas (200) ne changent jamais.
    * Menus courts (v2.6.6) : g ≥ 1 agrandit les espaces du bloc des plats (entre les rubriques, sous les titres, autour des « ou »,
@@ -350,8 +351,8 @@
     var wLogo = Math.min(600, 40 * ratio);
     ops.push({ k: 'img', x: cx - wLogo / 2, y: y, w: wLogo, h: 40 });
     y += 40 + 18 * e;
-    texte('Formule du jour', cx, y + 96 * 1.05 / 2, 'normal', 700, 96, VERT, 'center');
-    y += 96 * 1.05;
+    texte('Formule du jour', cx, y + 92 * 1.05 / 2, 'normal', 700, 92, VERT, 'center');
+    y += 92 * 1.05;
     if (menu.date) { var hD = 36 * (1.2 + 0.3 * e); texte(jourStory(menu.date), cx, y + hD / 2, 'normal', 500, 36, OR, 'center'); y += hD; }
 
     // ----- Bas (calculé depuis le bas) : zone libre, « Carte complète sur bistrotdesainte.fr », bandeau des formules -----
@@ -378,22 +379,22 @@
     }
 
     // ----- Entrées / Plats / Desserts : noms seulement -----
-    var lignesMax = 0, lignesTot = 0, ressort = 26 * e, zP = 20 * z / S_NOM_MAX, wOu = mesure('ou', 'italic', 400, 24) + 14;
+    var lignesMax = 0, lignesTot = 0, ressort = 20 * e, zP = 20 * z / S_NOM_MAX, wOu = mesure('ou', 'italic', 400, 22) + 14;
     y += decal;
     function rubrique(titre, items) {
       if (!items.length) return;
-      y += 26 * e * g; ressort += 36 * e;
-      var hT = 36 * (1.15 + 0.35 * e), wT = mesure(titre, 'normal', 700, 36, 0.2), yT = y + hT / 2;
-      texte(titre, cx, yT, 'normal', 700, 36, VERT, 'center', 0.2);
-      ops.push({ k: 'r', x: cx - wT / 2 - 22 - 90, y: yT - 1.5, w: 90, h: 3, c: VERT });
-      ops.push({ k: 'r', x: cx + wT / 2 + 22, y: yT - 1.5, w: 90, h: 3, c: VERT });
-      y += hT + 10 * e * g;
+      y += 20 * e * g; ressort += 32 * e;
+      // v2.6.7 : rubrique dans une pastille verte arrondie, texte crème gras espacé (≈ 40 px)
+      var hT = 40 + 18 * (0.45 + 0.55 * e), wT = mesure(titre, 'normal', 700, 40, 0.15), yT = y + hT / 2, wPt = wT + 2 * 36;
+      ops.push({ k: 'r', x: cx - wPt / 2, y: y, w: wPt, h: hT, c: VERT, rad: hT / 2 });
+      texte(titre, cx + 40 * 0.15 / 2, yT, 'normal', 700, 40, CREME, 'center', 0.15);
+      y += hT + 12 * e * g;
       items.forEach(function (it, i) {
         var ou = i > 0;
-        if (ou && !ouEnLigne) { var hO = 24 * (1.1 + 0.4 * e); y += 4 * e * g; texte('ou', cx, y + hO / 2, 'italic', 400, 24, OR, 'center'); y += hO + 4 * e * g; ressort += 8 * e; }
+        if (ou && !ouEnLigne) { var hO = 22 * (1.0 + 0.2 * e); y += 3 * e * g; texte('ou', cx, y + hO / 2, 'italic', 400, 22, OR, 'center'); y += hO + 3 * e * g; ressort += 6 * e; }
         var wPill = it.v ? mesure('VÉGÉ', 'normal', 700, zP, 0.08) + 28 * z / S_NOM_MAX + 6 : 0, gPill = it.v ? 14 : 0;
         var dispo = larg - (ouEnLigne && ou ? wOu : 0);
-        police(ctx, 'normal', 700, z);
+        police(ctx, 'normal', 500, z);
         // La dernière ligne doit aussi loger la pastille VÉGÉ
         var lignes = couper(ctx, it.n, dispo);
         if (it.v && ctx.measureText(lignes[lignes.length - 1]).width + gPill + wPill > dispo) {
@@ -401,13 +402,13 @@
           lignes = tmp.length > lignes.length ? lignes.concat(['']) : tmp;
         }
         lignesMax = Math.max(lignesMax, lignes.length); lignesTot += lignes.length;
-        var hL = z * (1.1 + 0.1 * e);
+        var hL = z * (1.05 + 0.05 * e);
         lignes.forEach(function (l, j) {
-          var ym = y + j * hL + hL / 2, wl = l ? mesure(l, 'normal', 700, z) : 0;
+          var ym = y + j * hL + hL / 2, wl = l ? mesure(l, 'normal', 500, z) : 0;
           var avecPill = it.v && j === lignes.length - 1, avecOu = ouEnLigne && ou && j === 0;
           var tot = (avecOu ? wOu : 0) + wl + (avecPill ? (wl ? gPill : 0) + wPill : 0), xg = cx - tot / 2;
-          if (avecOu) { texte('ou', xg, ym, 'italic', 400, 24, OR); xg += wOu; }
-          if (l) { texte(l, xg, ym, 'normal', 700, z, VERT); xg += wl + (avecPill ? gPill : 0); }
+          if (avecOu) { texte('ou', xg, ym, 'italic', 400, 22, OR); xg += wOu; }
+          if (l) { texte(l, xg, ym, 'normal', 500, z, S_FONCE); xg += wl + (avecPill ? gPill : 0); }
           if (avecPill) {
             var hPill = zP * 1.5 + 4 + 6;
             ops.push({ k: 'pill', x: xg, y: ym - hPill / 2 - 8 * z / S_NOM_MAX, w: wPill, h: hPill, c: VERT, lw: 3 });
@@ -420,7 +421,7 @@
     rubrique('ENTRÉES', menu.e || []);
     rubrique('PLATS', menu.p || []);
     rubrique('DESSERTS', dessertsStory(menu));
-    y += 26 * e * (g - 1);   // sous le bloc des plats : rien à g = 1 (comme la maquette)
+    y += 20 * e * (g - 1);   // sous le bloc des plats : rien à g = 1 (comme la maquette)
     return { ops: ops, tient: y <= limite + 0.5 && lignesMax <= maxL, lignesMax: lignesMax, lignesTot: lignesTot, bas: y, limite: limite, ressort: ressort };
   }
 
@@ -454,7 +455,7 @@
     var reste = Math.max(0, r.limite - r.bas), g = Math.min(S_AIR_MAX, 1 + reste / r.ressort);
     var decal = Math.max(0, reste - (g - 1) * r.ressort) / 2;
     var f = composerStory(ctx, menu, z, 1, false, 2, g, decal);
-    return { ops: f.ops, z: z, e: 1, g: Math.round(g * 100) / 100, ouEnLigne: false, tient: f.tient, vide: Math.round(f.limite - f.bas + 26 * (g - 1)) };
+    return { ops: f.ops, z: z, e: 1, g: Math.round(g * 100) / 100, ouEnLigne: false, tient: f.tient, vide: Math.round(f.limite - f.bas + 20 * (g - 1)) };
   }
 
   function damierStory(ctx, y) {

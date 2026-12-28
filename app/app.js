@@ -58,7 +58,18 @@
   function maj1(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
   function libCourt(s) { return versDate(s).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
   function jourSemaine(s) { var j = versDate(s).getUTCDay(); return j === 0 ? 7 : j; }
-  function aujourdhui() { return (S.jour && S.jour.auj) || ymd(new Date()); }
+  /** v2.6.8 : date du jour calculée sur l'appareil, à l'heure de Paris, à chaque appel. (Avant : la date donnée par le serveur au dernier
+   *  rafraîchissement de l'écran du jour, restée figée des jours sur une tablette laissée sur l'écran Menu : incident du 28/12.) */
+  function aujourdhui() {
+    try {
+      var o = {};
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+        .forEach(function (x) { o[x.type] = x.value; });
+      if (o.year && o.month && o.day) return o.year + '-' + o.month + '-' + o.day;
+    } catch (e) { /* navigateur sans fuseaux horaires : date de l'appareil */ }
+    return ymd(new Date());
+  }
+  function attendre(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   function normaliser(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
   function nouvelId() {
     var a = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', r = '';
@@ -76,18 +87,19 @@
 
   /* ---------------- Échanges avec le moteur : un seul appel à la fois ---------------- */
   var chaine = Promise.resolve();
-  function appel(a, p) {
-    var pr = chaine.then(function () { return envoyer(a, p || {}); });
+  function appel(a, p, o) {
+    var pr = chaine.then(function () { return envoyer(a, p || {}, o); });
     chaine = pr.catch(function () { /* la chaîne continue */ });
     return pr;
   }
 
-  function envoyer(a, p) {
+  /** o.delai : attente maximale en ms (30 s par défaut ; plus long pour les publications, qui ont leur fenêtre d'attente). */
+  function envoyer(a, p, o) {
     if (!C.api) return Promise.reject(erreur('Le moteur n\'est pas encore branché sur cette page.', false));
     S.derniere = Date.now();
     var ctrl = window.AbortController ? new AbortController() : null;
     var lent = setTimeout(function () { bandeauLent(true); }, 8000);
-    var coupe = setTimeout(function () { if (ctrl) ctrl.abort(); }, 30000);
+    var coupe = setTimeout(function () { if (ctrl) ctrl.abort(); }, (o && o.delai) || 30000);
     var corps = JSON.stringify({ a: a, p: p, j: S.jeton, s: S.session ? S.session.s : null, e: C.env });
     return fetch(C.api, { method: 'POST', body: corps, redirect: 'follow', signal: ctrl ? ctrl.signal : undefined, credentials: 'omit' })
       .then(function (r) { return r.json(); })
@@ -103,19 +115,40 @@
         clearTimeout(lent); clearTimeout(coupe);
         if (e && e.serveur === false) throw e;
         bandeauLent(true);
+        diagnostiquer();
         throw erreur('Pas de réponse du serveur.', true);
       });
   }
   function erreur(m, reseau, code) { var e = new Error(m); e.reseau = !!reseau; e.serveur = false; e.code = code || ''; return e; }
 
   function bandeauLent(oui) {
-    S.lent = oui; majBandeau();
+    S.lent = oui; if (!oui) S.diag = null; majBandeau();
+  }
+
+  /* v2.6.8 (4b) : « Internet du bistrot coupé » ou « serveur Google injoignable » ? On interroge le site lui-même (GitHub) :
+     s'il répond, Internet fonctionne et c'est le serveur Google qui ne répond pas. */
+  var DIAG = {
+    internet: 'Internet du bistrot semble coupé (ou très lent) : vérifiez la box et le Wi-Fi de la tablette.',
+    google: 'Internet fonctionne, mais le serveur Google ne répond pas (panne chez Google, en général quelques minutes).'
+  };
+  function diagnostic() {
+    if (navigator.onLine === false) return Promise.resolve('internet');
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctrl) ctrl.abort(); }, 6000);
+    return fetch('config.js?verif=' + Date.now(), { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(function () { clearTimeout(t); return 'google'; }, function () { clearTimeout(t); return 'internet'; });
+  }
+  function diagnostiquer() {
+    if (S.diagEnCours) return;
+    S.diagEnCours = true;
+    diagnostic().then(function (k) { S.diagEnCours = false; if (S.lent) { S.diag = k; majBandeau(); } });
   }
   function majBandeau() {
     var b = vider($('bandeau'));
     var n = fileLire().length;
     if (S.lent) {
-      b.appendChild(el('span', { text: navigator.onLine === false ? 'Hors connexion : les actions sont gardées et partiront au retour du réseau.' : 'Connexion lente, on réessaie…' }));
+      b.appendChild(el('span', { text: navigator.onLine === false || S.diag === 'internet' ? 'Internet du bistrot coupé : les actions sont gardées et partiront au retour du réseau.'
+        : S.diag === 'google' ? 'Serveur Google injoignable (Internet fonctionne) : les actions sont gardées et repartiront toutes seules.' : 'Connexion lente, on réessaie…' }));
       b.appendChild(el('button', { text: 'Réessayer', onclick: function () { S.lent = false; majBandeau(); traiterFile(true); if (S.ecran === 'jour') rafraichir(); } }));
     }
     if (n) b.appendChild(el('span', { text: n + ' modification' + (n > 1 ? 's' : '') + ' en attente d\'envoi (renvoi automatique)' }));
@@ -221,11 +254,20 @@
     var ses = lsJson('session');
     if (ses && ses.expire > Date.now()) S.session = ses; else lsDel('session');
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js'); } catch (e) { /* rien */ }
+    if ($('version')) $('version').textContent = (C.version || '') + (C.env === 'test' ? ' · TEST' : '');
     window.addEventListener('hashchange', route);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden && S.ecran === 'jour' && !S.modale) rafraichir(true); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      if (S.ecran === 'jour' && !S.modale && !S.attente) rafraichir(true);
+      majBandeauDate();
+      if (Date.now() - (S.verifVersion || 0) > 60000) verifierVersion();
+    });
+    setInterval(verifierVersion, 15 * 60000);
+    setTimeout(verifierVersion, 5000);
+    setInterval(majBandeauDate, 60000);
     window.addEventListener('online', function () { traiterFile(true); });
     setInterval(function () {
-      if (document.hidden || S.modale || S.ecran !== 'jour' || fileLire().length || !(S.jeton || S.session)) return;
+      if (document.hidden || S.modale || S.attente || S.ecran !== 'jour' || fileLire().length || !(S.jeton || S.session)) return;
       rafraichir(true);
     }, 30000);
     setInterval(reveil, 60000);
@@ -237,8 +279,38 @@
   /** Réveil du serveur toutes les 5 minutes pendant les heures d'ouverture (évite le démarrage « à froid »). */
   function reveil() {
     var h = new Date().getHours();
-    if (h < 10 || h > 23 || Date.now() - S.derniere < 300000 || S.envoiEnCours) return;
+    if (h < 10 || h > 23 || Date.now() - S.derniere < 300000 || S.envoiEnCours || S.attente) return;
     appel('ping', {}).catch(function () { /* silencieux */ });
+  }
+
+  /* ---------------- v2.6.8 : mise à jour de l'appli (bandeau « Nouvelle version ») ---------------- */
+  /** Toutes les 15 min et au retour sur l'appli : config.js du site (jamais gardé) donne la version en ligne. */
+  function verifierVersion() {
+    if (!C.version || !window.fetch) return;
+    S.verifVersion = Date.now();
+    fetch('config.js?verif=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var m = String(t).match(/version:\s*'([^']+)'/);
+      if (!m || m[1] === C.version) return;
+      S.nouvelleVersion = m[1];
+      try { navigator.serviceWorker.getRegistration().then(function (g) { if (g) g.update(); }).catch(function () { /* rien */ }); } catch (e) { /* rien */ }
+      majBandeauVersion();
+    }, function () { /* hors ligne : on réessaiera */ });
+  }
+  function majBandeauVersion() {
+    var b = $('maj-appli');
+    if (!b) return;
+    vider(b);
+    if (!S.nouvelleVersion) { b.classList.add('cache'); return; }
+    b.appendChild(el('span', { text: 'Nouvelle version de l\'appli (' + S.nouvelleVersion + ') : rechargez pour l\'avoir.' }));
+    b.appendChild(el('button', { text: 'Recharger', onclick: recharger }));
+    b.classList.remove('cache');
+  }
+  function recharger() {
+    if (S.attente) { toast('Attendez la fin de la publication.'); return; }
+    var fait = false;
+    function go() { if (!fait) { fait = true; location.reload(); } }
+    setTimeout(go, 4000);
+    try { navigator.serviceWorker.getRegistration().then(function (g) { return g && g.update(); }).then(go, go); } catch (e) { go(); }
   }
 
   function route() {
@@ -430,6 +502,65 @@
         saisie ? el('div', { class: 'champ' }, el('label', { text: 'Pour confirmer, tapez ' + motCle }), saisie) : null,
         el('div', { class: 'pied' }, el('div', { class: 'droite' }, el('button', { class: 'btn', text: 'Retour', onclick: function () { m.fermer(); resolve(false); } }), ok))]);
     });
+  }
+
+  /**
+   * v2.6.8 : fenêtre d'attente d'une publication (maquette validée par Benjamin le 28/12). Elle couvre tout l'écran, en-tête compris,
+   * et ne se ferme pas (ni clic à côté, ni bouton) avant le résultat : les boutons Publier / Republier sont inaccessibles.
+   * La jauge est estimée par étapes : l'avancement réel de l'envoi ne peut pas être lu (pour le lire, le navigateur doit d'abord
+   * poser une question préalable au serveur Google, qui n'y répond pas, et l'envoi échouerait).
+   * etape(texte, de, a, tau, suite) : la jauge va de « de » vers « a » sans l'atteindre (constante de temps tau, en s) ;
+   * suite = { apres: s, texte, de, a, tau, suite } enchaîne l'étape suivante au bout de « apres » secondes.
+   */
+  function fenetreAttente(titre) {
+    S.attente = (S.attente || 0) + 1;
+    var barre = el('div'), jauge = el('div', { class: 'jauge', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, barre);
+    var h = el('h2', { text: titre }), sous = el('div', { class: 'j-sous', text: 'Ne touchez à rien' });
+    var pct = el('div', { class: 'j-pct', text: '0 %' }), etape = el('div', { class: 'j-etape' });
+    var corps = el('div', { class: 'j-corps' }), pied = el('div', { class: 'pied', style: 'justify-content:center' });
+    var voile = el('div', { class: 'voile attente', role: 'dialog', 'aria-modal': 'true', 'aria-label': titre }, el('div', { class: 'boite' }, h, sous, jauge, pct, etape, corps, pied));
+    document.body.appendChild(voile);
+    var avantQuitter = window.onbeforeunload;
+    window.onbeforeunload = function (ev) { ev.preventDefault(); ev.returnValue = 'Publication en cours'; return 'Publication en cours'; };
+    var cur = 0, ph = null, minuteur = setInterval(tic, 250);
+    function poser(x) {
+      cur = Math.max(cur, Math.min(100, x));
+      barre.style.width = cur.toFixed(1) + '%'; pct.textContent = Math.floor(cur) + ' %'; jauge.setAttribute('aria-valuenow', String(Math.floor(cur)));
+    }
+    function tic() {
+      if (!ph) return;
+      var t = (Date.now() - ph.t0) / 1000;
+      poser(ph.de + (ph.a - ph.de) * (1 - Math.exp(-t / ph.tau)));
+      if (ph.suite && t >= ph.suite.apres) { var x = ph.suite; aEtape(x.texte, x.de, x.a, x.tau, x.suite); }
+    }
+    function aEtape(texte, de, a, tau, suite) {
+      if (!minuteur) return;
+      etape.textContent = texte; poser(de);
+      ph = { t0: Date.now(), de: Math.max(de, cur), a: a, tau: tau || 3, suite: suite || null };
+    }
+    return {
+      etape: aEtape,
+      /** Au-delà du délai normal : jauge orange figée à 95 %, message « on vérifie ». */
+      lent: function (texte) { if (!minuteur) return; ph = null; jauge.classList.add('orange'); poser(95); etape.textContent = texte; },
+      /** Résultat : o = { ok, titre, lignes: [texte | { t, c }], bouton, apres } ; le bouton ferme la fenêtre. */
+      fin: function (o) {
+        if (!minuteur) return;
+        clearInterval(minuteur); minuteur = null; ph = null;
+        jauge.classList.remove('orange');
+        if (o.ok) poser(100); else { jauge.classList.add(o.orange ? 'orange' : 'rouge'); pct.classList.add('cache'); h.style.color = o.orange ? 'var(--orange)' : 'var(--rouge)'; }
+        h.textContent = o.titre; sous.classList.add('cache'); etape.textContent = '';
+        vider(corps);
+        (o.lignes || []).filter(Boolean).forEach(function (l) { corps.appendChild(el('p', { class: l.c || '', text: l.t || l })); });
+        window.onbeforeunload = avantQuitter || null;
+        var b = el('button', { class: 'btn principal', style: 'min-width:140px', text: o.bouton || 'OK', onclick: function () {
+          if (voile.parentNode) voile.parentNode.removeChild(voile);
+          S.attente = Math.max(0, (S.attente || 1) - 1);
+          if (o.apres) o.apres();
+        } });
+        pied.appendChild(b);
+        setTimeout(function () { b.focus(); }, 30);
+      }
+    };
   }
 
   function puces(options, val, choisir, terne) {
@@ -826,7 +957,7 @@
       el('button', { class: 'hb', text: '← Réservations', onclick: function () { aller('#/'); } }),
       el('div', { class: 'nav' },
         el('button', { class: 'hb', 'aria-label': 'Jour précédent', text: '◀', onclick: function () { aller('#/menu/' + decaler(d, -1)); } }),
-        el('div', { class: 'date', text: d === auj ? 'Aujourd\'hui · ' + maj1(libDate(d)) : d === decaler(auj, 1) ? 'Demain · ' + maj1(libDate(d)) : maj1(libDate(d)) }),
+        el('div', { class: 'date', id: 'menu-date', text: libelleDateMenu(d, auj) }),
         el('button', { class: 'hb', 'aria-label': 'Jour suivant', text: '▶', onclick: function () { aller('#/menu/' + decaler(d, 1)); } })),
       el('button', { class: 'hb', text: 'Historique', onclick: ouvrirHistorique })
     ]);
@@ -834,6 +965,8 @@
     var page = el('div', { class: 'page', style: 'max-width:900px;padding-bottom:110px' });
     app.appendChild(page);
     if (C.env === 'test') page.appendChild(el('div', { class: 'info', style: 'margin:0 0 10px', text: 'Copie de TEST — rien n\'est publié sur le vrai site.' }));
+    page.appendChild(el('div', { id: 'menu-date-avert' }));
+    majBandeauDate();
     if (!MS.m) { page.appendChild(el('div', { class: 'squelette', text: 'Chargement du menu…' })); return; }
     var r = MS.data || {};
     if (r.jours && String(r.jours).split(',').indexOf(String(jourSemaine(d))) < 0) page.appendChild(el('div', { class: 'avert', text: 'Ce jour n\'est normalement pas un jour de menu du midi.' }));
@@ -888,7 +1021,27 @@
     page.appendChild(el('div', { style: 'position:fixed;left:0;right:0;bottom:0;background:#fffdf6;border-top:1px solid #ddd3b8;padding:10px 14px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;z-index:6' },
       el('button', { class: 'btn', text: 'Vérifier l\'orthographe', onclick: verifierOrthographe }),
       el('button', { class: 'btn', text: 'Aperçu', onclick: function () { apercuMenu(false); } }),
+      r.menu && r.menu.statut === 'publie' ? el('button', { class: 'btn', text: 'Renvoyer le PDF', onclick: renvoyerPdf }) : null,
       el('button', { class: 'btn principal', text: (r.menu && r.menu.publie) ? 'Republier' : 'Publier', onclick: publierMenu })));
+  }
+
+  function libelleDateMenu(d, auj) { return d === auj ? 'Aujourd\'hui · ' + maj1(libDate(d)) : d === decaler(auj, 1) ? 'Demain · ' + maj1(libDate(d)) : maj1(libDate(d)); }
+
+  /** v2.6.8 (point 3) : bandeau si l'écran Menu n'est pas sur le menu d'aujourd'hui ; recalculé chaque minute et au retour sur l'appli. */
+  function majBandeauDate() {
+    if (S.ecran !== 'menu' || !MS.d) return;
+    var auj = aujourdhui(), d = MS.d;
+    var lab = $('menu-date');
+    if (lab) lab.textContent = libelleDateMenu(d, auj);
+    var z = $('menu-date-avert');
+    if (!z) return;
+    vider(z); z.className = '';
+    if (d === auj) return;
+    var passe = d < auj;
+    z.className = 'avert-date' + (passe ? ' passe' : '');
+    z.appendChild(el('span', { text: passe ? 'Vous êtes sur le menu du ' + libDate(d) + ', pas celui d\'aujourd\'hui (' + libDate(auj) + ').'
+      : 'Vous préparez le menu ' + (d === decaler(auj, 1) ? 'de demain, ' : 'du ') + libDate(d) + ' (aujourd\'hui : ' + libDate(auj) + ').' }));
+    z.appendChild(el('button', { class: 'act', text: 'Aller à aujourd\'hui', onclick: function () { aller('#/menu'); } }));
   }
 
   function ligneChoix(k, i, it) {
@@ -1056,6 +1209,7 @@
   }
 
   function publierMenu() {
+    if (S.attente) return;
     var menu = menuPourGabarit();
     if (!menu.e.length && !menu.p.length && !menu.s.length) { toast('Le menu est vide.'); return; }
     var r = MS.data || {}, auj = aujourdhui();
@@ -1067,33 +1221,121 @@
         'Le PDF sera envoyé à la boîte mail du bistrot pour l\'impression' + (republication ? ', avec « (corrigé) » dans l\'objet.' : '.'),
         'Aucun mail n\'est envoyé aux clients.'];
       if (mise.sansBoissons) lignes.push('Encadré boissons retiré faute de place : le menu ne tenait pas sur une page avec lui.');
-      if (MS.d < auj) lignes.unshift('Attention : cette date est passée.');
+      if (MS.d < auj) lignes.unshift('Attention : ce n\'est pas le menu d\'aujourd\'hui (' + libDate(auj) + '), mais celui du ' + libDate(MS.d) + ', un jour passé.');
       confirmer(republication ? 'Republier le menu corrigé ?' : 'Publier le menu ?', lignes, republication ? 'Republier' : 'Publier').then(function (ok) {
-        if (!ok) return;
-        clearTimeout(MS.minuteur);
-        var d = MS.d, m = copieMenu(MS.m), avertImage = '';
-        majStatutMenu('Publication en cours… (fabrication du PDF)');
-        window.BDSMenu.versPdf(menu).then(function (pdf) {
-          // v2.6 : image de la story (1080 × 1920), fabriquée maintenant et rangée par le serveur avec cette version (B5)
-          majStatutMenu('Publication en cours… (image de la story)');
-          return window.BDSMenu.versStory(menu).then(function (st) { return { pdf: pdf, st: st }; }, function (e) { avertImage = e && e.story ? e.message : 'Image de la story impossible à fabriquer sur cet appareil : la story ne pourra pas être publiée pour cette version.'; return { pdf: pdf, st: null }; });
-        }).then(function (x) {
-          majStatutMenu('Publication en cours… (envoi)');
-          // Retire de la file un brouillon en attente : la publication enregistre le même menu.
-          fileEcrire(fileLire().filter(function (o) { return !(o.a === 'menuEnregistrer' && o.p.d === d); }));
-          var q = { d: d, m: m, pdf: x.pdf.base64, confirme: true }; if (x.pdf.sansBoissons) q.bx = true;
-          if (x.st) q.img = x.st.base64;
-          return appel('menuPublier', q);
-        }).then(function (res) {
-          lsDel('menubrouillon:' + d);
-          toast((res.corrige ? 'Menu corrigé et republié' : 'Menu publié') + (res.mail ? ' ; PDF envoyé pour l\'impression.' : '.'), 6000);
-          if (res.avertissement) toast(res.avertissement, 9000);
-          if (res.avertStory) toast(res.avertStory, 9000);
-          if (avertImage) toast(avertImage + ' Le menu, lui, est bien publié.', 12000);
-          if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
-        }, function (e) {
-          majStatutMenu(statutMenuTexte());
-          toast(e.reseau ? 'La publication n\'est pas partie (connexion). Le menu est gardé sur la tablette : réessayez « Publier ».' : e.message, 8000);
+        if (ok && !S.attente) lancerPublication(menu);
+      });
+    });
+  }
+
+  /**
+   * v2.6.8 (point 2) : publication dans la fenêtre d'attente. Étapes : PDF 0-20 %, image de la story 20-35 %, envoi 35-80 % (estimé
+   * d'après la taille), traitement par le serveur 80-95 % (estimé, lent), 100 % à la réponse. Au-delà de 30 s : jauge orange, « on vérifie »
+   * (menuLire avec le numéro de cette publication, hors file d'attente) ; jamais de message d'échec sans cette vérification.
+   */
+  function lancerPublication(menu) {
+    clearTimeout(MS.minuteur);
+    var d = MS.d, m = copieMenu(MS.m), avertImage = '', pid = nouvelId(), t0 = Date.now(), fini = false, envoye = false, minuteurLent = null;
+    var s0 = (MS.data || {}).story, storyFaite = !!(s0 && s0.res && Object.keys(s0.res).some(function (k) { var x = s0.res[k]; return x && (x.e === 'reussi' || x.e === 'simule'); }));
+    var w = fenetreAttente('Publication du menu…');
+    majStatutMenu('Publication en cours…');
+    w.etape('Fabrication du PDF', 0, 20, 1.2);
+    window.BDSMenu.versPdf(menu).then(function (pdf) {
+      // v2.6 : image de la story (1080 × 1920), fabriquée maintenant et rangée par le serveur avec cette version (B5)
+      w.etape('Image de la story', 20, 35, 1.2);
+      return window.BDSMenu.versStory(menu).then(function (st) { return { pdf: pdf, st: st }; }, function (e) { avertImage = e && e.story ? e.message : 'Image de la story impossible à fabriquer sur cet appareil : la story ne pourra pas être publiée pour cette version.'; return { pdf: pdf, st: null }; });
+    }).then(function (x) {
+      // Retire de la file un brouillon en attente : la publication enregistre le même menu.
+      fileEcrire(fileLire().filter(function (o) { return !(o.a === 'menuEnregistrer' && o.p.d === d); }));
+      var q = { d: d, m: m, pdf: x.pdf.base64, confirme: true, pid: pid, pv: C.version || '' }; if (x.pdf.sansBoissons) q.bx = true;
+      if (x.st) q.img = x.st.base64;
+      var duree = Math.max(2, Math.min(20, JSON.stringify(q).length / 120000));   // envoi estimé à ~1 Mbit/s
+      w.etape('Envoi au serveur', 35, 80, duree / 2.3, { apres: duree, texte: 'Traitement par le serveur (site, PDF, image de la story)', de: 80, a: 95, tau: 9 });
+      minuteurLent = setTimeout(lent, Math.max(1000, 30000 - (Date.now() - t0)));
+      envoye = true;
+      return appel('menuPublier', q, { delai: 60000 });
+    }).then(function (res) { terminer(res, false); }, echec);
+
+    /** v = résumé de la publication trouvée (objet), false = le serveur répond qu'elle n'est pas arrivée, null = pas de réponse. */
+    function verifier(essais) {
+      // r.pub absent : moteur d'avant la v2.6.8 (il ne sait pas vérifier) → résultat inconnu, jamais « pas arrivé »
+      return envoyer('menuLire', { d: d, pid: pid }, { delai: 15000 }).then(function (r) { return r && 'pub' in r ? (r.pub || false) : null; }, function () { return null; })
+        .then(function (v) { return v || essais <= 1 ? v : attendre(6000).then(function () { return fini ? v : verifier(essais - 1); }); });
+    }
+    function lent() {
+      if (fini) return;
+      w.lent('Connexion lente… On vérifie si le menu est bien arrivé. Ne republiez pas.');
+      verifier(1).then(function (v) { if (v && !fini) terminer(v, true); });   // pas encore arrivé : on attend encore la réponse
+    }
+    function echec(e) {
+      if (fini) return;
+      if (!envoye || !e.reseau) {
+        fini = true; clearTimeout(minuteurLent); majStatutMenu(statutMenuTexte());
+        w.fin({ ok: false, titre: 'Le menu n\'est pas publié', lignes: [e.message || 'Erreur.', 'Le menu est gardé sur la tablette.'] });
+        return;
+      }
+      w.lent('Pas de réponse du serveur… On vérifie si le menu est bien arrivé. Ne republiez pas.');
+      verifier(3).then(function (v) {
+        if (fini) return;
+        if (v) { terminer(v, true); return; }
+        diagnostic().then(function (k) {
+          if (fini) return;
+          fini = true; clearTimeout(minuteurLent); majStatutMenu(statutMenuTexte());
+          w.fin({ ok: false, titre: 'Le menu n\'est pas parti : réessayez', lignes: [
+            v === false ? 'Le serveur répond maintenant, mais ce menu n\'est pas arrivé. Il est gardé sur la tablette.' : 'Le serveur ne répond pas : impossible de vérifier. Le menu est gardé sur la tablette.',
+            { t: DIAG[k], c: 'err' },
+            'Réessayez « Publier » dans quelques minutes : si le menu était quand même arrivé, il ne sera pas publié deux fois.'] });
+        });
+      });
+    }
+    /** res : réponse du serveur, ou résumé retrouvé par la vérification (verifie = true). */
+    function terminer(res, verifie) {
+      if (fini) return;
+      fini = true; clearTimeout(minuteurLent);
+      lsDel('menubrouillon:' + d);
+      var auj = aujourdhui(), l = [];
+      var site = d === auj ? 'Site à jour' : d > auj ? 'Sur le site à partir du ' + libDate(d) : 'Date passée : la page « Le midi » ne change pas aujourd\'hui';
+      var publieLe = res.publie_le || res.le;
+      if (res.deja) l.push('Ce menu était déjà publié' + (publieLe ? ' à ' + heureDe(publieLe) : '') + ', identique : rien n\'a été renvoyé (ni PDF, ni nouvelle version). Pour réimprimer : « Renvoyer le PDF », en bas de l\'écran.');
+      var mail = res.mail === true || res.mail === 1, enCours = res.mail === -1;
+      if (!res.deja || mail) l.push(site + (mail ? (res.deja ? ', PDF renvoyé (l\'envoi précédent avait échoué).' : ', PDF envoyé.')
+        : enCours ? ' ; PDF en cours d\'envoi : s\'il n\'arrive pas dans la boîte du bistrot, « Renvoyer le PDF ».'
+        : verifie ? ' ; PDF pas envoyé : « Renvoyer le PDF » dans un moment.' : '.'));
+      if (res.avertissement) l.push({ t: res.avertissement, c: 'err' });
+      var image = !!res.story;
+      if (avertImage) l.push({ t: avertImage, c: 'err' });
+      else if (res.avertStory) l.push({ t: res.avertStory, c: 'err' });
+      else if (res.imgAjoutee) l.push('Image de la story ajoutée à ce menu.');
+      if (res.sto && image && d === auj && !(res.deja && storyFaite && !res.imgAjoutee)) l.push({ t: 'Prochaine étape : la story, en haut de l\'écran.', c: 'suite' });
+      if (verifie) l.push('(Réponse lente : résultat vérifié auprès du serveur.)');
+      if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
+      w.fin({ ok: true, titre: res.deja ? 'Menu déjà publié' : res.corrige ? 'Menu corrigé et publié' : 'Menu publié', lignes: l,
+        apres: function () { window.scrollTo(0, 0); } });
+    }
+  }
+
+  /** v2.6.8 (4a) : renvoyer le PDF du menu publié pour le réimprimer (le site, la version et la story ne changent pas). */
+  function renvoyerPdf() {
+    if (S.attente) return;
+    var r = MS.data || {}, d = MS.d;
+    if (!r.menu || !r.menu.publie || r.menu.statut !== 'publie' || lsGet('menubrouillon:' + d)) {
+      toast('Le menu a été modifié depuis sa publication : republiez-le (le PDF corrigé partira avec).', 7000); return;
+    }
+    var menu = menuPourGabarit();
+    confirmer('Renvoyer le PDF ?', ['Le PDF du menu du ' + libDate(d) + ' (publié à ' + heureDe(r.menu.publie_le) + ') est renvoyé à la boîte mail du bistrot pour l\'impression, avec « (renvoi) » dans l\'objet.',
+      'Rien d\'autre ne change : ni le site, ni la story.'], 'Renvoyer le PDF').then(function (ok) {
+      if (!ok || S.attente) return;
+      var w = fenetreAttente('Envoi du PDF…');
+      w.etape('Fabrication du PDF', 0, 30, 1.2);
+      window.BDSMenu.versPdf(menu).then(function (pdf) {
+        w.etape('Envoi à la boîte mail du bistrot', 30, 95, 4);
+        return appel('menuRenvoyerPdf', { d: d, pdf: pdf.base64, confirme: true, pv: C.version || '' }, { delai: 60000 });
+      }).then(function () {
+        w.fin({ ok: true, titre: 'PDF renvoyé', lignes: ['Il arrive dans la boîte mail du bistrot d\'ici une minute, avec « (renvoi) » dans l\'objet.'] });
+      }, function (e) {
+        if (!e.reseau) { w.fin({ ok: false, titre: 'PDF non renvoyé', lignes: [e.message] }); return; }
+        diagnostic().then(function (k) {
+          w.fin({ ok: false, orange: true, titre: 'Pas de réponse du serveur', lignes: [{ t: DIAG[k], c: 'err' }, 'Le PDF est peut-être parti quand même : regardez dans la boîte mail du bistrot avant de réessayer.'] });
         });
       });
     });
@@ -1175,19 +1417,73 @@
       zone.appendChild(el('p', { class: 'aide', text: 'Un mail avec l\'image et le résultat part aux patrons.' }));
       btn.disabled = false;
       btn.onclick = function () {
-        btn.disabled = true; btn.textContent = 'Publication…';
-        var p = { d: d, confirme: true }; if (reseaux) p.r = reseaux;
-        appel('storyPublier', p).then(function (res) {
-          m.fermer();
-          toast(Object.keys(res.res).map(function (k) { return NOMS_RX[k] + ' : ' + etatStory(res.res[k]); }).join(' · '), 9000);
-          if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
-        }, function (e) {
-          m.fermer();
-          toast(e.reseau ? 'Pas de réponse du serveur : ne réessayez pas tout de suite, rouvrez l\'écran Menu pour voir le résultat.' : e.message, 9000);
-          if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
-        });
+        if (S.attente) return;
+        m.fermer();
+        lancerStory(d, reseaux, rx);
       };
     }).catch(function (e) { vider(zone).appendChild(el('div', { class: 'msg-err', text: e.message })); zone.className = ''; });
+  }
+
+  /**
+   * v2.6.8 (point 2) : publication de la story dans la fenêtre d'attente (environ 20 s ; 22 s le 28/12). Jauge estimée par étapes :
+   * image déposée, préparation par Instagram, publication. Au-delà de 40 s : jauge orange et vérification (menuLire, hors file d'attente) ;
+   * sans réponse : on suit l'état de la story sur le serveur avant tout message d'échec.
+   */
+  function lancerStory(d, reseaux, rx) {
+    var demandes = rx.map(function (x) { return x.r; }), sim = rx.every(function (x) { return x.sim; }), fini = false, minuteurLent = null;
+    var nom = demandes.indexOf('ig') >= 0 ? 'Instagram' : 'Facebook';
+    var w = fenetreAttente('Publication de la story…');
+    if (sim) w.etape('Simulation : rien n\'est publié', 0, 95, 1.5);
+    else w.etape('Image déposée', 0, 25, 2, { apres: 4, texte: 'Préparation par ' + nom, de: 25, a: 75, tau: 6, suite: { apres: 12, texte: 'Publication', de: 75, a: 95, tau: 5 } });
+    minuteurLent = setTimeout(function () {
+      if (fini) return;
+      w.lent('Connexion lente… On vérifie si la story est bien partie. Ne réessayez pas.');
+      suivre(1, false);
+    }, 40000);
+    var p = { d: d, confirme: true }; if (reseaux) p.r = reseaux;
+    appel('storyPublier', p, { delai: 120000 }).then(function (res) { conclure(res.res, false); }, function (e) {
+      if (fini) return;
+      if (!e.reseau) { fini = true; clearTimeout(minuteurLent); w.fin({ ok: false, titre: 'Story non publiée', lignes: [e.message], apres: rafraichirMenu }); return; }
+      w.lent('Pas de réponse du serveur… On vérifie si la story est bien partie. Ne réessayez pas.');
+      suivre(20, true);
+    });
+
+    function rafraichirMenu() { if (S.ecran === 'menu' && MS.d === d) ecranMenu(d); window.scrollTo(0, 0); }
+    /** État des réseaux demandés sur le serveur. apresEchec : la demande n'a pas abouti, donc « rien sur le serveur » = pas partie. */
+    function suivre(essais, apresEchec) {
+      envoyer('menuLire', { d: d }, { delai: 15000 }).then(function (r) {
+        if (fini) return;
+        var st = r.story || {}, res = {}, enCours = false, absent = false;
+        demandes.forEach(function (k) { var x = (st.res || {})[k]; res[k] = x || null; if (!x) absent = true; else if (x.e === 'en_cours') enCours = true; });
+        if (!enCours && !absent) { conclure(res, true); return; }
+        if (absent && !enCours && apresEchec) { fin(false, 'La story n\'est pas partie : réessayez', ['Le serveur répond maintenant, mais la story n\'y est pas arrivée.', 'Vous pouvez réessayer depuis l\'écran Menu.']); return; }
+        if (essais > 1) attendre(8000).then(function () { suivre(essais - 1, apresEchec); });
+        else if (apresEchec) fin(false, 'Story toujours en cours', ['Le serveur la prépare encore. Ne réessayez pas : rouvrez l\'écran Menu dans quelques minutes pour voir le résultat.']);
+      }, function () {
+        if (fini) return;
+        if (essais > 1 && apresEchec) { attendre(8000).then(function () { suivre(essais - 1, apresEchec); }); return; }
+        if (!apresEchec) return;   // la demande principale court encore
+        diagnostic().then(function (k) { fin(false, 'Résultat inconnu', [{ t: DIAG[k], c: 'err' }, 'Ne réessayez pas tout de suite : rouvrez l\'écran Menu dans quelques minutes pour voir si la story est partie.']); });
+      });
+    }
+    function fin(ok, titre, lignes) {
+      if (fini) return;
+      fini = true; clearTimeout(minuteurLent);
+      w.fin({ ok: ok, orange: !ok, titre: titre, lignes: lignes, apres: rafraichirMenu });
+    }
+    function conclure(res, verifie) {
+      if (fini) return;
+      var ks = Object.keys(res || {}).filter(function (k) { return demandes.indexOf(k) >= 0 || !reseaux; });
+      var bons = ks.filter(function (k) { return res[k] && (res[k].e === 'reussi' || res[k].e === 'simule'); });
+      var l = ks.map(function (k) { var x = res[k]; return { t: NOMS_RX[k] + ' : ' + etatStory(x), c: x && (x.e === 'reussi' || x.e === 'simule') ? '' : 'err' }; });
+      if (ks.some(function (k) { return res[k] && res[k].e === 'incertain'; })) l.push('Résultat incertain : regardez sur Instagram ou Facebook avant de réessayer (bouton « Vérifier » sur l\'écran Menu).');
+      if (verifie) l.push('(Réponse lente : résultat vérifié auprès du serveur.)');
+      var tous = bons.length === ks.length && ks.length > 0;
+      fini = true; clearTimeout(minuteurLent);
+      if (S.ecran === 'menu' && MS.d === d) ecranMenu(d);
+      w.fin({ ok: tous, orange: !tous && bons.length > 0, titre: tous ? (sim ? 'Simulation terminée' : 'Story publiée') : bons.length ? 'Story publiée en partie' : 'Story non publiée', lignes: l,
+        apres: function () { window.scrollTo(0, 0); } });
+    }
   }
 
   function verifierStory(d, r) {
